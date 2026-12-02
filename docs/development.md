@@ -42,9 +42,13 @@ pi install -l /path/to/pi-zai-mcp
 
 Audit both the repository's production graph and a fresh npm consumer of
 `npm pack`. The direct SDK floor and scoped vision-server override install SDK
-1.32.2 throughout this repository's locked production graph, and the lockfile
-also updates `proxy-addr` to 2.0.8. `npm run ci` retains its strict production
-audit; the release workflow runs this repository gate before publishing.
+1.32.2 throughout this repository's locked production graph; the root manifest
+also carries a root-only `"cross-spawn": "^7.1.2"` override (mitigating
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) until
+transitive dependencies stop resolving `cross-spawn@7.0.6`), and the lockfile
+updates `proxy-addr` to 2.0.8. `npm run ci` retains its strict production audit
+(0 vulnerabilities in this repo's locked production graph); the release workflow
+runs this repository gate before publishing.
 
 **Known upstream residual:** `@z_ai/mcp-server@0.1.5` pins MCP
 SDK 1.26.0, affected by multiple advisories including
