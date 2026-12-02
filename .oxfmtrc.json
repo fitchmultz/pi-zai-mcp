@@ -11,5 +11,6 @@
   "sortImports": false,
   "sortPackageJson": false,
   "sortTailwindcss": false,
-  "jsdoc": false
+  "jsdoc": false,
+  "ignorePatterns": ["package-lock.json"]
 }

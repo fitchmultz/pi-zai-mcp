@@ -32,7 +32,9 @@ import { isRecord } from "../src/tools.ts";
 /** @typedef {import("@earendil-works/pi-coding-agent").AgentSession} NativeSession */
 /** @typedef {import("node:http").IncomingMessage} FixtureRequest */
 /** @typedef {import("node:http").ServerResponse} FixtureResponse */
-/** @typedef {Readonly<{calls: readonly Readonly<{auth?: string; path?: string; sessionId?: string; params: Readonly<{name: string; arguments?: Readonly<Record<string, unknown>>}>}>[]; urls: readonly string[]; initializations: () => number; terminations: () => number}>} HttpFixture */
+/** @typedef {import("@modelcontextprotocol/sdk/types.js").CallToolRequest["params"]} CallParams */
+/** @typedef {Readonly<{auth: string | undefined; path: string | undefined; sessionId: string; params: Readonly<Pick<CallParams, "name"> & {arguments?: Readonly<NonNullable<CallParams["arguments"]>> | undefined}>}>} HttpCall */
+/** @typedef {Readonly<{calls: readonly HttpCall[]; urls: readonly string[]; initializations: () => number; terminations: () => number}>} HttpFixture */
 
 /** @param {Readonly<{content: readonly Readonly<{type: string; text?: string}>[]}>} result */
 function textContent(result) {
@@ -89,7 +91,7 @@ async function createFixture(t) {
 
 /** @param {TestContext} t */
 async function searchFixture(t) {
-  /** @type {{auth?: string; path?: string; sessionId?: string; params: import("@modelcontextprotocol/sdk/types.js").CallToolRequest["params"]}[]} */
+  /** @type {HttpCall[]} */
   const calls = [];
   /** @type {string[]} */
   const urls = [];
@@ -1077,10 +1079,9 @@ async function openBoundSession(t, options) {
             additionalExtensionPaths: [...options.additionalExtensionPaths],
           }),
     },
-    resourceLoaderReloadOptions:
-      options.resolveProjectTrust === undefined
-        ? undefined
-        : { resolveProjectTrust: options.resolveProjectTrust },
+    ...(options.resolveProjectTrust === undefined
+      ? {}
+      : { resourceLoaderReloadOptions: { resolveProjectTrust: options.resolveProjectTrust } }),
   });
   const { session } = await createAgentSessionFromServices({
     services,

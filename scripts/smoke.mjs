@@ -508,7 +508,7 @@ await Promise.all(
 );
 const command = statusLoaded.commands.get("zai-mcp-status");
 assert.ok(command !== undefined);
-/** @type {{message: string, type?: string}} */
+/** @type {{message: string, type?: string | undefined}} */
 let rpcNotification = { message: "" };
 await command.handler("", {
   hasUI: true,

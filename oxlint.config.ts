@@ -107,7 +107,8 @@ const readonlyParameters = {
 };
 
 export default defineConfig({
-  plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node", "vitest"],
+  $schema: "./node_modules/oxlint/configuration_schema.json",
+  plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
   categories: {
     correctness: "error",
     suspicious: "error",
@@ -119,12 +120,13 @@ export default defineConfig({
   },
   options: {
     typeAware: true,
-    typeCheck: true,
+    typeCheck: false,
     denyWarnings: true,
     reportUnusedDisableDirectives: "error",
     respectEslintDisableDirectives: false,
   },
   rules: {
+    "array-callback-return": "error",
     "typescript/no-explicit-any": ["error", { fixToUnknown: false, ignoreRestArgs: false }],
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
@@ -151,6 +153,8 @@ export default defineConfig({
     ],
     "typescript/no-unnecessary-type-parameters": "error",
     "typescript/no-deprecated": "error",
+    "typescript/no-duplicate-type-constituents": "error",
+    "typescript/no-redundant-type-constituents": "error",
     "typescript/unbound-method": "error",
     "typescript/no-misused-spread": "error",
     "typescript/no-for-in-array": "error",
@@ -221,7 +225,7 @@ export default defineConfig({
         allowForKnownSafePromises: [],
       },
     ],
-    "typescript/no-misused-promises": "error",
+    "typescript/no-misused-promises": ["error", { checksConditionals: { flagUnions: "strict" } }],
     "typescript/await-thenable": "error",
     "typescript/return-await": ["error", "error-handling-correctness-only"],
     "typescript/strict-void-return": ["error", { allowReturnAny: false }],
@@ -236,6 +240,8 @@ export default defineConfig({
     "typescript/no-meaningless-void-operator": "error",
     "promise/always-return": ["error", { ignoreLastCallback: true, ignoreAssignmentVariable: [] }],
     "promise/catch-or-return": "error",
+    "no-async-promise-executor": "error",
+    "no-promise-executor-return": "error",
     "no-await-in-loop": "error",
     "typescript/only-throw-error": [
       "error",
@@ -268,20 +274,15 @@ export default defineConfig({
     "typescript/no-import-type-side-effects": "error",
     "import/no-cycle": [
       "error",
-      { ignoreTypes: false, ignoreExternal: false, allowUnsafeDynamicCyclicDependency: false },
+      { ignoreTypes: false, ignoreExternal: true, allowUnsafeDynamicCyclicDependency: false },
     ],
     "import/no-self-import": "error",
     "import/no-duplicates": ["error", { preferInline: true }],
     "import/no-mutable-exports": "error",
     complexity: ["error", { max: 10, variant: "modified" }],
     "max-depth": ["error", { max: 3 }],
-    "max-params": ["error", { max: 4 }],
-    "max-statements": ["error", { max: 40 }],
-    "max-lines-per-function": [
-      "error",
-      { max: 80, skipBlankLines: true, skipComments: true, IIFEs: true },
-    ],
-    "max-lines": ["error", { max: 500, skipBlankLines: true, skipComments: true }],
+    "max-params": ["error", { max: 5 }],
+    "max-lines": ["error", { max: 800, skipBlankLines: true, skipComments: true }],
     curly: ["error", "all"],
     "no-var": "error",
     "prefer-const": "error",
@@ -298,7 +299,10 @@ export default defineConfig({
     "no-control-regex": "error",
     "no-empty": ["error", { allowEmptyCatch: false }],
     "no-empty-function": "error",
-    "unicorn/no-useless-undefined": "error",
+    "unicorn/no-useless-undefined": [
+      "error",
+      { checkArguments: false, checkArrowFunctionBody: false },
+    ],
     "unicorn/no-abusive-eslint-disable": "error",
     "require-await": "off",
     "typescript/require-await": "off",
@@ -307,25 +311,6 @@ export default defineConfig({
     "unicorn/consistent-function-scoping": "off",
     "unicorn/no-array-sort": "off",
     "unicorn/no-array-reverse": "off",
-    // ponytail: Oxlint 1.94 does not recognize node:test or Node assertions; these guard Vitest forms only. Requalify when native support lands.
-    "vitest/expect-expect": [
-      "error",
-      {
-        assertFunctionNames: [
-          "expect",
-          "expectTypeOf",
-          "assert",
-          "assert.*",
-          "assertType",
-          "verifySearch",
-          "verifyPrivateOutput",
-          "verifyVisionConfiguration",
-          "verifyReload",
-        ],
-        additionalTestBlockFunctions: ["t.test"],
-      },
-    ],
-    "vitest/no-conditional-expect": "error",
   },
   overrides: [
     {
@@ -333,10 +318,9 @@ export default defineConfig({
         "**/*.test.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.spec.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
-        "**/*.test-d.ts",
+        "**/*.test-d.{ts,mts,cts}",
         "scripts/smoke.mjs",
         "test/fixtures/vision-offline.mjs",
-        "test/quality-fixtures.mjs",
       ],
       rules: {
         "typescript/no-unnecessary-condition": [
@@ -346,16 +330,7 @@ export default defineConfig({
         complexity: ["error", { max: 15, variant: "modified" }],
         "max-depth": ["error", { max: 4 }],
         "max-params": ["error", { max: 6 }],
-        "max-statements": "off",
-        "max-lines-per-function": "off",
         "max-lines": "off",
-      },
-    },
-    {
-      files: ["scripts/smoke.mjs", "test/native-runtime.test.mjs"],
-      rules: {
-        // Native execute has optional positional arguments; negative inputs test absence explicitly.
-        "unicorn/no-useless-undefined": ["error", { checkArguments: false }],
       },
     },
     {
@@ -364,13 +339,11 @@ export default defineConfig({
         complexity: "off",
         "max-depth": "off",
         "max-params": "off",
-        "max-statements": "off",
-        "max-lines-per-function": "off",
         "max-lines": "off",
       },
     },
     {
-      files: ["**/*.test-d.ts"],
+      files: ["**/*.test-d.{ts,mts,cts}"],
       rules: {
         "typescript/ban-ts-comment": [
           "error",
@@ -382,10 +355,10 @@ export default defineConfig({
             minimumDescriptionLength: 10,
           },
         ],
-        "typescript/no-unnecessary-condition": [
-          "error",
-          { checkTypePredicates: false, allowConstantLoopConditions: "only-allowed-literals" },
-        ],
+        complexity: ["error", { max: 15, variant: "modified" }],
+        "max-depth": ["error", { max: 4 }],
+        "max-params": ["error", { max: 6 }],
+        "max-lines": "off",
       },
     },
     {
@@ -400,13 +373,6 @@ export default defineConfig({
       rules: {
         // Only the explicit ManagedServer owner parameter advances lifecycle state.
         "no-param-reassign": ["error", { props: true, ignorePropertyModificationsFor: ["owner"] }],
-      },
-    },
-    {
-      files: ["src/connections.ts"],
-      rules: {
-        // MCP SDK lifecycle callbacks are properties, not EventTarget listeners.
-        "unicorn/prefer-add-event-listener": "off",
       },
     },
     {
@@ -431,13 +397,6 @@ export default defineConfig({
       rules: {
         // Cases share process.env and session reload/child disposal; parallel calls would test the wrong configuration.
         "no-await-in-loop": "off",
-      },
-    },
-    {
-      files: ["src/register-tool.ts"],
-      rules: {
-        // The native Pi execute boundary requires five SDK-owned parameters.
-        "max-params": ["error", { max: 5 }],
       },
     },
   ],

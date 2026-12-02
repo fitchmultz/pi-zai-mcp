@@ -24,7 +24,7 @@ function firstTextContent(result: TextResult): string {
   return result.content?.find((item) => item.type === "text")?.text ?? "";
 }
 
-function displayText(raw: string): { text: string; language?: string } {
+function displayText(raw: string): { text: string; language?: string | undefined } {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return { text: raw };
@@ -55,11 +55,11 @@ export function compactInline(value: string, maxLength = 120): string {
 }
 
 function resultDetails(value: unknown): Readonly<{
-  server?: string;
-  tool?: string;
-  progress?: string;
+  server: string | undefined;
+  tool: string | undefined;
+  progress: string | undefined;
   truncated: boolean;
-  file?: string;
+  file: string | undefined;
 }> {
   const raw = isRecord(value) ? value : {};
   const truncation = isRecord(raw.truncated) ? raw.truncated : {};
