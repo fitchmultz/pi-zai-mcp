@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here.
 
+## 0.2.24 - 2026-12-02
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: adopt Strict Oxlint and Oxfmt v5.8 (#82) ([108129e](https://github.com/fitchmultz/pi-zai-mcp/commit/108129e0e77433bed394c25f58f76899a211688a))
+
+### What's Changed
+
+- chore: adopt Strict Oxlint and Oxfmt v5.8 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/82
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.23...v0.2.24
+
 ## 0.2.23 - 2026-11-27
 
 <!-- npm-release:unreleased:start -->
