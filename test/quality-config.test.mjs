@@ -10,8 +10,8 @@ const checker = fileURLToPath(new URL("../scripts/check-lint-directives.mjs", im
 const lintReason = /must name one approved rule and cite a recorded quality exception/;
 const typeReason = /Compiler suppressions require a described @ts-expect-error/;
 const multilineReason = /Lint directives must use a single-line comment/;
-const sequencing = "-- QX-TEST: Wait for each journal write before starting the next one.";
 const sdkCallback = "-- QX-001: The MCP Client exposes onclose, not an EventTarget.";
+const sequencing = "-- QX-TEST: Wait for each journal write before starting the next one.";
 const typeTestReason = "@ts-expect-error: A nonstring value must be rejected.";
 
 /** @param {import("node:test").TestContext} t @param {string} file @param {string} source */
@@ -44,23 +44,13 @@ export const pattern = /oxlint-disable/;
 
 await test("directive policy accepts documented single-site operations in their intended scope", async (t) => {
   const cases = [
-    ["src/probe.ts", `// oxlint-disable-next-line no-await-in-loop ${sequencing}`],
-    ["src/probe.ts", `/* oxlint-disable-next-line no-await-in-loop ${sequencing} */`],
-    [
-      "src/probe.ts",
-      "// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- QX-TEST: The plain callable exposes no mutable properties.",
-    ],
-    [
-      "src/probe.ts",
-      "// oxlint-disable-next-line typescript/no-unnecessary-condition -- QX-TEST: Cancellation may happen while persistence is paused.",
-    ],
-    [
-      "src/probe.ts",
-      "// oxlint-disable-next-line no-control-regex -- QX-TEST: This field rejects C0 control characters at its input boundary.",
-    ],
     [
       "src/connections.ts",
       `// oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}`,
+    ],
+    [
+      "src/connections.ts",
+      `/* oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback} */`,
     ],
     ...["ts", "mts", "cts"].map((extension) => [
       `test/contracts.test-d.${extension}`,
@@ -83,44 +73,57 @@ await test("directive policy rejects blanket, obscured and out-of-scope suppress
   /** @type {readonly (readonly [file: string, comment: string, reason: RegExp, line?: number])[]} */
   const cases = [
     [
-      "src/probe.ts",
-      `/* oxlint-disable-next-line no-await-in-loop\n no-debugger ${sequencing} */`,
+      "src/connections.ts",
+      `/* oxlint-disable-next-line unicorn/prefer-add-event-listener\n no-debugger ${sdkCallback} */`,
       multilineReason,
       1,
     ],
     [
-      "src/probe.ts",
-      `/* oxlint-disable-next-line no-await-in-loop ${sequencing}\n */`,
+      "src/connections.ts",
+      `/* oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}\n */`,
       multilineReason,
       1,
     ],
-    ["src/probe.ts", `// oxlint-disable-line no-await-in-loop ${sequencing}`, lintReason],
-    ["src/probe.ts", `// eslint-disable-next-line no-await-in-loop ${sequencing}`, lintReason],
+    [
+      "src/connections.ts",
+      `// oxlint-disable-line unicorn/prefer-add-event-listener ${sdkCallback}`,
+      lintReason,
+    ],
+    [
+      "src/connections.ts",
+      `// eslint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}`,
+      lintReason,
+    ],
     ["src/probe.ts", "// oxlint-disable", lintReason],
-    ["src/probe.ts", "// oxlint-enable no-await-in-loop", lintReason],
+    ["src/probe.ts", "// oxlint-enable unicorn/prefer-add-event-listener", lintReason],
     [
-      "src/probe.ts",
-      `// oxlint-disable-next-line no-await-in-loop, no-debugger ${sequencing}`,
+      "src/connections.ts",
+      `// oxlint-disable-next-line unicorn/prefer-add-event-listener, no-debugger ${sdkCallback}`,
       lintReason,
     ],
     [
-      "src/probe.ts",
-      `// oxlint-disable-next-line typescript/no-unsafe-call ${sequencing}`,
+      "src/connections.ts",
+      `// oxlint-disable-next-line typescript/no-unsafe-call ${sdkCallback}`,
       lintReason,
     ],
     [
-      "src/probe.ts",
-      "// oxlint-disable-next-line no-await-in-loop -- Wait for each journal write to finish.",
+      "src/connections.ts",
+      `// oxlint-disable-next-line no-await-in-loop ${sdkCallback}`,
       lintReason,
     ],
     [
-      "src/probe.ts",
-      "// oxlint-disable-next-line no-await-in-loop -- QX-TEST: intentionally disabled",
+      "src/connections.ts",
+      "// oxlint-disable-next-line unicorn/prefer-add-event-listener -- The MCP Client exposes onclose.",
       lintReason,
     ],
     [
-      "src/probe.ts",
-      "// Wait for each journal write to finish.\n// oxlint-disable-next-line no-await-in-loop",
+      "src/connections.ts",
+      "// oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: intentionally disabled",
+      lintReason,
+    ],
+    [
+      "src/connections.ts",
+      "// The MCP Client exposes onclose.\n// oxlint-disable-next-line unicorn/prefer-add-event-listener",
       lintReason,
       2,
     ],
@@ -134,6 +137,22 @@ await test("directive policy rejects blanket, obscured and out-of-scope suppress
     [
       "src/connections.ts",
       `// oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback.replace("QX-001", "QX-UNKNOWN")}`,
+      lintReason,
+    ],
+    ["src/probe.ts", `// oxlint-disable-next-line no-await-in-loop ${sequencing}`, lintReason],
+    [
+      "src/probe.ts",
+      "// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- QX-TEST: The plain callable exposes no mutable properties.",
+      lintReason,
+    ],
+    [
+      "src/probe.ts",
+      "// oxlint-disable-next-line typescript/no-unnecessary-condition -- QX-TEST: Cancellation may happen while persistence is paused.",
+      lintReason,
+    ],
+    [
+      "src/probe.ts",
+      "// oxlint-disable-next-line no-control-regex -- QX-TEST: This field rejects C0 control characters at its input boundary.",
       lintReason,
     ],
     ["src/probe.ts", "/**\n * @ts-ignore: Compiler escapes remain forbidden.\n */", typeReason, 2],

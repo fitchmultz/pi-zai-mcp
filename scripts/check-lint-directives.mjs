@@ -1,12 +1,20 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 
 const sourceExtension = /\.(?:[cm]?[jt]sx?)$/;
 const lintDirective = /^(?:oxlint|eslint)-(?:disable|enable)\b|^(?:oxlint|eslint)\s+\S/;
 const typeDirective = /^@ts-(?:ignore|nocheck|expect-error)/;
 const approvedDisable =
-  /^oxlint-disable-next-line\s+(no-await-in-loop|typescript\/prefer-readonly-parameter-types|typescript\/no-unnecessary-condition|no-control-regex|unicorn\/prefer-add-event-listener)\s+--\s+(QX-[A-Z0-9-]+):\s+(.+)$/;
+  /^oxlint-disable-next-line\s+([a-z0-9-]+(?:\/[a-z0-9-]+)?)\s+--\s+(QX-[A-Z0-9-]+):\s+(.+)$/;
+/** @type {readonly Readonly<{id: string; rule: string; file: string}>[]} */
+const approvedDirectives = [
+  {
+    id: "QX-001",
+    rule: "unicorn/prefer-add-event-listener",
+    file: "src/connections.ts",
+  },
+];
 
 /** @param {string} path @returns {Promise<string[]>} */
 async function sourceFiles(path) {
@@ -67,14 +75,10 @@ function typeViolation(path, directive) {
 
 /** @param {string} path @param {string} rule @param {string} id @returns {boolean} */
 function approvedSite(path, rule, id) {
-  if (id === "QX-001" || rule === "unicorn/prefer-add-event-listener") {
-    return (
-      id === "QX-001" &&
-      rule === "unicorn/prefer-add-event-listener" &&
-      /(?:^|[/\\])src[/\\]connections\.ts$/.test(path)
-    );
-  }
-  return true;
+  const normalizedPath = relative(process.cwd(), resolve(path)).replaceAll("\\", "/");
+  return approvedDirectives.some(
+    (entry) => entry.id === id && entry.rule === rule && entry.file === normalizedPath,
+  );
 }
 
 /** @param {string} path @param {string} directive @returns {string | undefined} */

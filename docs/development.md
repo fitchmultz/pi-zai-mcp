@@ -42,7 +42,7 @@ pi install -l /path/to/pi-zai-mcp
 
 Audit both the repository's production graph and a fresh npm consumer of
 `npm pack`. The direct SDK floor and scoped vision-server override install SDK
-1.32.1 throughout this repository's locked production graph, and the lockfile
+1.32.2 throughout this repository's locked production graph, and the lockfile
 also updates `proxy-addr` to 2.0.8. `npm run ci` retains its strict production
 audit; the release workflow runs this repository gate before publishing.
 
@@ -78,7 +78,7 @@ the Pi agent directory:
 {
   "overrides": {
     "@z_ai/mcp-server": {
-      "@modelcontextprotocol/sdk": "^1.32.1",
+      "@modelcontextprotocol/sdk": "^1.32.2",
       "zod": "4.6.7"
     }
   }
@@ -117,8 +117,6 @@ when it releases a patched SDK dependency.
 - **Formatting and output:** Oxfmt formats supported files via `.oxfmtrc.json`. It retains the existing style and package manifest order, uses Git's ignores, and leaves npm's lockfile to npm. Pi loads the package's TypeScript source directly. There is no generated source or compiled bundle. `npm run build` checks the publishable files with `npm pack --dry-run`.
 - **Acceptance:** Run `npm run check` for lint, formatting, directive and coverage tests, TypeScript, smoke, native runtime tests, and the package check. `npm run ci` adds the production audit and runs in the compatibility workflow. The shared qualifier runs `npm run check:compat` against both selected Pi hosts and exercises the packed artifact.
 
-**Compiler compatibility:** See `QX-004` below — `exactOptionalPropertyTypes` is recorded as a Section 4.2 third-party declaration exception while the lock stays on `@modelcontextprotocol/sdk@1.32.1`.
-
 ### Stricter local checks
 
 | Check                                                                                | What it protects                                                                                                                                                                                                                                          |
@@ -141,7 +139,6 @@ Tests use `node:test` and await registrations and subtests. The floating-promise
 | QX-001: MCP close callbacks                          | `unicorn/prefer-add-event-listener` flags both `Client.onclose` assignments in `src/connections.ts`. The SDK exposes a callback property rather than an `EventTarget`; using an event adapter would hide callback identity and sequencing.                                                                                                                  | Two next-line directives cover only the assignments. Scoped lint and the directive-policy tests check the scope; the native suite covers disconnect, child exit, and reload. Revisit if the SDK adds an event API.                                                        |
 | QX-002: Ordered authentication and runtime scenarios | `no-await-in-loop` is off in `src/auth.ts` and `test/native-runtime.test.mjs`. Auth stops at the first configured key and must not run later providers' commands. Runtime scenarios share environment and child disposal, so running them in parallel would change their inputs and teardown.                                                               | The rule stays active elsewhere. Smoke checks auth precedence and command caching; the native suite exercises the ordered scenarios. Revisit when either operation no longer shares ordered state.                                                                        |
 | QX-003: Lifecycle and stream ownership               | `no-param-reassign` permits property writes only on `owner` in `src/index.ts` and `src/connections.ts` and `stream` in `scripts/smoke.mjs`. The live server owner advances and clears its own lifecycle state. Smoke must replace and restore the actual stream's `write` method. Cloning either value would change the object observed by the SDK or Node. | Other parameters remain protected. Readonly allowances name the local `ManagedServer` and Node `WriteStream` declarations. Smoke tests teardown races and stream output, and the native suite checks reload and shutdown. Revisit if ownership or output capture changes. |
-| QX-004: MCP SDK 1.32.1 `exactOptionalPropertyTypes`  | `tsconfig.json` sets `"exactOptionalPropertyTypes": false` (Section 4.2 third-party declaration exception). The locked `@modelcontextprotocol/sdk@1.32.1` declares `Transport.sessionId?: string` while `StreamableHTTPClientTransport` exposes `sessionId: string                                                                                          | undefined`, causing `tsc --noEmit`to reject`client.connect(transport)`at`src/connections.ts:128` (`TS2379`).                                                                                                                                                              | All other Section 4.2 strict options (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `noUncheckedSideEffectImports`, `erasableSyntaxOnly`, `verbatimModuleSyntax`) remain enabled and enforced by `test/quality-language.test.mjs`. Revisit and enable `exactOptionalPropertyTypes: true` when `@modelcontextprotocol/sdk` is upgraded to `1.32.2` or newer. |
 
 For an inline exception, name one rule in `oxlint-disable-next-line` and append `-- QX-ID: specific reason` on the same line. Record the exception here. The checker examines actual comments, rejects multiline disables and inline downgrades, and leaves unused-disable reporting to Oxlint. Tests exercise the repo's checker and source coverage, not the behavior of built-in rules.
 

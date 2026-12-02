@@ -59,6 +59,7 @@ await test("all maintained source is linted and belongs to the strict checked-JS
     "noFallthroughCasesInSwitch",
     "noImplicitOverride",
     "noUncheckedIndexedAccess",
+    "exactOptionalPropertyTypes",
     "noUncheckedSideEffectImports",
     "forceConsistentCasingInFileNames",
     "erasableSyntaxOnly",
@@ -66,10 +67,5 @@ await test("all maintained source is linted and belongs to the strict checked-JS
   ]) {
     assert.equal(options.get(key), true, `Effective ${key} must remain enabled`);
   }
-  assert.equal(
-    options.get("exactOptionalPropertyTypes"),
-    false,
-    "QX-004: exactOptionalPropertyTypes stays false until @modelcontextprotocol/sdk >= 1.32.2",
-  );
   assert.equal(options.get("noCheck"), false, "The compiler must report diagnostics");
 });

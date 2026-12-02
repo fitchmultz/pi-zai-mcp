@@ -56,7 +56,7 @@
     "ci": "npm run check && npm audit --omit=dev"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@z_ai/mcp-server": "0.1.5"
   },
   "devDependencies": {
