@@ -19,7 +19,7 @@
 ## Code quality and verification
 
 - Follow the canonical [Strict Oxlint and Oxfmt Engineering Standard](https://fitchhub.com/standards/oxlint-oxfmt.md). Run `npm run check`; the adopted version and local exceptions are in [development and maintenance](docs/development.md#code-quality).
-- Use the repository's npm scripts, lockfile, runtime, workspace structure and existing verification commands. Oxlint owns code quality; Oxfmt owns supported-file formatting; TypeScript and tests remain independent gates.
+- Use the repository's npm scripts, lockfile, runtime, and workspace structure. Oxlint runs type-aware lint with `typeCheck: false`. The independent `npm run typecheck` gate runs `tsc --noEmit` and reports compiler diagnostics. Oxfmt owns formatting.
 - All Oxlint errors and warnings are blocking. Fix genuine findings in the current work; preserve strict Oxlint, Oxfmt, TypeScript and test coverage.
 - This repository checks all maintained JavaScript (`checkJs: true`). Preserve checked JavaScript and the scope regression when changing files or configurations.
 - Preserve accurate API contracts and runtime behavior. Use validation, narrowing and sound type relationships, never unsafe assertions or compiler suppressions. Keep exported contracts explicit; prefer contextual inference where it is clearer.
