@@ -6,8 +6,7 @@ const sourceExtension = /\.(?:[cm]?[jt]sx?)$/;
 const lintDirective = /^(?:oxlint|eslint)-(?:disable|enable)\b|^(?:oxlint|eslint)\s+\S/;
 const typeDirective = /^@ts-(?:ignore|nocheck|expect-error)/;
 const approvedDisable =
-  /^oxlint-disable-next-line\s+(no-await-in-loop|vitest\/no-conditional-expect|typescript\/prefer-readonly-parameter-types|typescript\/no-unnecessary-condition|no-control-regex|unicorn\/prefer-add-event-listener)\s+--\s+(QX-[A-Z0-9-]+):\s+(.+)$/;
-const testFile = /(?:\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|(?:^|[/\\])__tests__[/\\])/;
+  /^oxlint-disable-next-line\s+(no-await-in-loop|typescript\/prefer-readonly-parameter-types|typescript\/no-unnecessary-condition|no-control-regex|unicorn\/prefer-add-event-listener)\s+--\s+(QX-[A-Z0-9-]+):\s+(.+)$/;
 
 /** @param {string} path @returns {Promise<string[]>} */
 async function sourceFiles(path) {
@@ -75,12 +74,7 @@ function approvedSite(path, rule, id) {
       /(?:^|[/\\])src[/\\]connections\.ts$/.test(path)
     );
   }
-  return (
-    rule !== "vitest/no-conditional-expect" ||
-    testFile.test(path) ||
-    path.endsWith("scripts/smoke.mjs") ||
-    path.endsWith("test/fixtures/vision-offline.mjs")
-  );
+  return true;
 }
 
 /** @param {string} path @param {string} directive @returns {string | undefined} */

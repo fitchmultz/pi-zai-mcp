@@ -11,7 +11,6 @@ const lintReason = /must name one approved rule and cite a recorded quality exce
 const typeReason = /Compiler suppressions require a described @ts-expect-error/;
 const multilineReason = /Lint directives must use a single-line comment/;
 const sequencing = "-- QX-TEST: Wait for each journal write before starting the next one.";
-const assertion = "-- QX-TEST: The preceding assertion makes payload validation fail closed.";
 const sdkCallback = "-- QX-001: The MCP Client exposes onclose, not an EventTarget.";
 const typeTestReason = "@ts-expect-error: A nonstring value must be rejected.";
 
@@ -63,16 +62,6 @@ await test("directive policy accepts documented single-site operations in their 
       "src/connections.ts",
       `// oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}`,
     ],
-    ...[
-      "test/probe.test.ts",
-      "test/probe.spec.ts",
-      "src/__tests__/probe.ts",
-      "scripts/smoke.mjs",
-      "test/fixtures/vision-offline.mjs",
-    ].map((file) => [
-      file,
-      `// oxlint-disable-next-line vitest/no-conditional-expect ${assertion}`,
-    ]),
     ...["ts", "mts", "cts"].map((extension) => [
       `test/contracts.test-d.${extension}`,
       `// ${typeTestReason}`,
@@ -137,11 +126,6 @@ await test("directive policy rejects blanket, obscured and out-of-scope suppress
     ],
     ["src/probe.ts", '/* oxlint no-debugger: "off" */', lintReason],
     ["src/probe.ts", '/* eslint no-debugger: "off" */', lintReason],
-    [
-      "test/arbitrary.mjs",
-      `// oxlint-disable-next-line vitest/no-conditional-expect ${assertion}`,
-      lintReason,
-    ],
     [
       "src/probe.ts",
       `// oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}`,
