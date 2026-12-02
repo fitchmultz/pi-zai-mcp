@@ -39,12 +39,12 @@
   "scripts": {
     "check:compat": "npm run check",
     "typecheck": "tsc --noEmit",
-    "lint": "npm run lint:policy && oxlint --config oxlint.config.ts --deny-warnings .",
+    "lint": "npm run lint:policy && oxlint --deny-warnings .",
     "lint:agent": "npm run lint -- --format=agent",
-    "lint:fix": "npm run lint:policy && oxlint --config oxlint.config.ts --fix .",
+    "lint:fix": "npm run lint:policy && oxlint --fix .",
     "lint:policy": "node scripts/check-lint-directives.mjs",
-    "format": "oxfmt --ignore-path .gitignore --ignore-path .oxfmtignore --write .",
-    "format:check": "oxfmt --ignore-path .gitignore --ignore-path .oxfmtignore --check .",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
     "test:quality": "node --experimental-strip-types --test test/quality-*.test.mjs",
     "test:runtime": "node --experimental-strip-types --test test/native-runtime.test.mjs",
     "test": "npm run test:quality && npm run test:runtime",
@@ -65,11 +65,11 @@
     "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^24.13.3",
     "oxc-parser": "0.153.0",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "tsrs": "7.1.0-beta.tsrs2",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "tsrs": "7.1.0-beta.tsrs8",
     "typebox": "1.4.3",
-    "typescript": "^7.0.0"
+    "typescript": "7.0.2"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

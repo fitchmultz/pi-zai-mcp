@@ -6,7 +6,12 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
     "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedSideEffectImports": true,
+    "noCheck": false,
     "allowJs": true,
     "checkJs": true,
     "esModuleInterop": true,
@@ -14,6 +19,8 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "types": ["node"],
     "paths": {
       "@earendil-works/pi-ai": [

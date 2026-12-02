@@ -63,12 +63,12 @@ export type Connection = Readonly<{
 }>;
 
 export type ManagedServer = ServerConfig & {
-  connection?: Connection;
+  connection?: Connection | undefined;
   connectionStatus?: "connecting" | "connected" | "disconnected" | "failed";
-  connectPromise?: Promise<Client>;
-  disconnectPromise?: Promise<void>;
-  callQueue?: Promise<void>;
-  lastError?: string;
+  connectPromise?: Promise<Client> | undefined;
+  disconnectPromise?: Promise<void> | undefined;
+  callQueue?: Promise<void> | undefined;
+  lastError?: string | undefined;
   closed?: boolean;
   controller?: AbortController;
   closePromise?: Promise<void>;

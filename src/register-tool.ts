@@ -90,13 +90,14 @@ export function createRegistrar<T extends TSchema>(
       name: config.name,
       label: config.label,
       description: config.description,
-      promptSnippet: config.promptSnippet,
-      promptGuidelines:
-        config.promptGuidelines === undefined ? undefined : [...config.promptGuidelines],
+      ...(config.promptSnippet === undefined ? {} : { promptSnippet: config.promptSnippet }),
+      ...(config.promptGuidelines === undefined
+        ? {}
+        : { promptGuidelines: [...config.promptGuidelines] }),
       parameters: config.parameters,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
       outputSchema: OUTCOME_SCHEMA,
-      renderCall: config.renderCall,
+      ...(config.renderCall === undefined ? {} : { renderCall: config.renderCall }),
       renderResult: renderCuratedResult,
       execute(_toolCallId, params, signal, onUpdate, ctx) {
         return execute({

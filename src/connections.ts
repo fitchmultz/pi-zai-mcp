@@ -38,6 +38,7 @@ function positiveIntegerFromEnv(name: string, fallback: number): number {
 function ownConnection(connection: Readonly<Pick<Connection, "client" | "transport">>): Connection {
   const { client, transport } = connection;
   const ended = new Promise<void>((resolve) => {
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: The MCP Client exposes onclose, not an EventTarget.
     client.onclose = resolve;
   });
   let closing: Promise<void> | undefined;
@@ -115,6 +116,7 @@ export async function connectWith(
       owner.connection = connection;
       const current = connection;
       const ended = connection.client.onclose;
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: Chain the SDK onclose callback before invalidating this connection.
       connection.client.onclose = () => {
         ended?.();
         if (owner.connection === current && owner.closed !== true) {
@@ -196,7 +198,7 @@ async function connect(
       client,
       transport: new StdioClientTransport({
         command: owner.command,
-        args: owner.args,
+        ...(owner.args === undefined ? {} : { args: owner.args }),
         env,
         stderr: "ignore",
       }),
