@@ -2,6 +2,8 @@
 
 [Back to the README](../README.md)
 
+Use Pi 1.8.0 or later. See [host compatibility](development.md#host-compatibility).
+
 ## Other install options
 
 Try the package for one session without adding it to your settings:
