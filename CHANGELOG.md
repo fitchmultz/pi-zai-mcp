@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here.
 
+## 0.2.25 - 2026-12-03
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Update to Pi 1.8.0 (PEA-241) (#83) ([32601c2](https://github.com/fitchmultz/pi-zai-mcp/commit/32601c2b69a831f8b6d3d14cf338f30e106bc167))
+
+### What's Changed
+
+- Update to Pi 1.8.0 (PEA-241) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/83
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.24...v0.2.25
+
 ## 0.2.24 - 2026-12-02
 
 <!-- npm-release:unreleased:start -->
