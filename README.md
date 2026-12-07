@@ -63,7 +63,7 @@ The vision server logs prompts and image paths under `~/.zai` by default. Its st
 
 - [Tool and configuration reference](docs/reference.md): arguments, settings, data flow, and service limits.
 - [Development and maintenance](docs/development.md): local setup, tests, code-quality policy, and releases.
-- [Changelog](CHANGELOG.md) and [dated Pi qualification results](PI_1_0_QUALIFICATION.md).
+- [Changelog](CHANGELOG.md).
 - [Report a problem](https://github.com/fitchmultz/pi-zai-mcp/issues).
 
 ## License
