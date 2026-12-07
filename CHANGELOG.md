@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here.
 
+## 0.2.26 - 2026-12-07
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- ci: standardize fleet automation refs and Node tooling (#84) ([35f8ad5](https://github.com/fitchmultz/pi-zai-mcp/commit/35f8ad533c72252fdbe229f9617ee50bb0bea5da))
+
+### What's Changed
+
+- ci: standardize fleet automation refs on @main by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/84
+- chore(docs): audit, enforce, and ablate unstructured agent docs by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/85
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.25...v0.2.26
+
 ## 0.2.25 - 2026-12-03
 
 <!-- npm-release:unreleased:start -->
