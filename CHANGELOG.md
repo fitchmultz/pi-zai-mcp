@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here.
 
+## 0.2.27 - 2026-12-07
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore(deps): override transitive minimatch to 11.0.10 (#86) ([98f8b4b](https://github.com/fitchmultz/pi-zai-mcp/commit/98f8b4bf0191ab95d8a8ab26b5a6415083e5b09e))
+
+### What's Changed
+
+- chore(deps): override transitive minimatch to 11.0.10 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/86
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.26...v0.2.27
+
 ## 0.2.26 - 2026-12-07
 
 <!-- npm-release:unreleased:start -->
