@@ -18,18 +18,18 @@ For local clones, see [development setup](development.md#local-setup). Disable i
 
 ## Configure
 
-| Variable                                                 | Required | Default                     | Purpose                                                                                                        |
-| -------------------------------------------------------- | -------- | --------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `Z_AI_API_KEY` / `ZAI_API_KEY` / `ZAI_CODING_CN_API_KEY` | Yes*     | —                           | Bearer key for HTTP MCP and vision stdio server (env vars override Pi's stored provider key).                  |
-| `Z_AI_MCP_SERVERS`                                       | No       | `all`                       | Legacy comma-separated allowlist (`search`, `reader`, `zread`, `vision`) for `extensions/zai-mcp.ts`.          |
-| `Z_AI_MCP_TIMEOUT_MS`                                    | No       | `300000`                    | Per-connection/request timeout in ms (MCP progress notifications reset the timer).                             |
-| `Z_AI_MODE` / `PLATFORM_MODE`                            | No       | credential platform         | Vision platform override (`ZAI` global or `ZHIPU` China/BigModel; `PLATFORM_MODE` wins).                       |
-| `Z_AI_VISION_MODEL`                                      | No       | `glm-5.3-flash`             | Bundled vision server model override.                                                                          |
-| `Z_AI_VISION_MODEL_MAX_TOKENS`                           | No       | `131072`                    | Bundled vision server max output tokens.                                                                       |
-| `Z_AI_VISION_REASONING_EFFORT`                           | No       | `high` (Flash/FlashX)       | Reasoning effort (`low`, `high`, `max`) injected via isolated `--import` adapter for `glm-5.3-flash`/`flashx`. |
-| `Z_AI_VISION_MODEL_TEMPERATURE` / `TOP_P`                | No       | `1` / `0.95` (Flash/FlashX) | Vision sampling overrides (replaces vendor package's older `0.8`/`0.6` defaults on Flash/FlashX).              |
-| `Z_AI_BASE_URL`                                          | No       | vendor standard API         | Custom-mode vision base URL (ignored when `ZAI`/`ZHIPU` platform mode selects a built-in endpoint).            |
-| `ZAI_MCP_LOG_PATH`                                       | No       | `~/.zai`                    | Destination for the vendor vision child's prompt/path file logs.                                               |
+| Variable                                                    | Required | Default                     | Purpose                                                                                                                |
+| ----------------------------------------------------------- | -------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `Z_AI_API_KEY` / `ZAI_API_KEY` / `ZAI_CODING_CN_API_KEY`    | Yes*     | —                           | Bearer key for HTTP MCP and vision stdio server (env vars override Pi's stored provider key).                          |
+| `Z_AI_MCP_SERVERS`                                          | No       | `all`                       | Legacy comma-separated allowlist (`search`, `reader`, `zread`, `vision`) for `extensions/zai-mcp.ts`.                  |
+| `Z_AI_MCP_TIMEOUT_MS`                                       | No       | `300000`                    | Per-connection/request timeout in ms (MCP progress notifications reset the timer).                                     |
+| `Z_AI_MODE` / `PLATFORM_MODE`                               | No       | credential platform         | Vision platform override (`ZAI` global or `ZHIPU` China/BigModel; `PLATFORM_MODE` wins).                               |
+| `Z_AI_VISION_MODEL`                                         | No       | `glm-5.3-flash`             | Bundled vision server model override.                                                                                  |
+| `Z_AI_VISION_MODEL_MAX_TOKENS`                              | No       | `131072`                    | Bundled vision server max output tokens.                                                                               |
+| `Z_AI_VISION_REASONING_EFFORT`                              | No       | `high` (Flash/FlashX)       | Reasoning effort (`low`, `high`, `max`) injected via isolated `--import` adapter for `glm-5.3-flash`/`flashx`.         |
+| `Z_AI_VISION_MODEL_TEMPERATURE` / `Z_AI_VISION_MODEL_TOP_P` | No       | `1` / `0.95` (Flash/FlashX) | Vision sampling and nucleus-sampling overrides (replaces vendor package's older `0.8`/`0.6` defaults on Flash/FlashX). |
+| `Z_AI_BASE_URL`                                             | No       | vendor standard API         | Custom-mode vision base URL (ignored when `ZAI`/`ZHIPU` platform mode selects a built-in endpoint).                    |
+| `ZAI_MCP_LOG_PATH`                                          | No       | `~/.zai`                    | Destination for the vendor vision child's prompt/path file logs.                                                       |
 
 \* **Credential & endpoint resolution:** If env vars are unset, the extension queries Pi's `ModelRegistry` in order: `zai` (global), `zai-coding-cn` (China), then custom `models.json` providers whose `baseUrl` targets Z.AI or BigModel (header-only auth does not supply an MCP Bearer token). `Z_AI_API_KEY`/`ZAI_API_KEY` and `zai` route HTTP MCP to `https://api.z.ai/api/mcp/{web_search_prime,web_reader,zread}/mcp`; `ZAI_CODING_CN_API_KEY`, `zai-coding-cn`, and BigModel aliases route to `https://open.bigmodel.cn/api/mcp/{web_search_prime,web_reader,zread}/mcp`.
 
