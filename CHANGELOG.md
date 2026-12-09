@@ -4,8 +4,22 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.28 - 2026-12-09
+
+<!-- npm-release:unreleased:start -->
+
 - Manage individual Z.AI tools with `pi config`. The old all-in-one entrypoint and `Z_AI_MCP_SERVERS` setting are removed (PEA-243).
 - Z.AI tools reject unknown arguments, and compact results show the configured expand shortcut (PEA-243).
+
+<!-- npm-release:unreleased:end -->
+
+- Reject unknown Z.AI tool arguments and retire combined entrypoint (PEA-243) (#87) ([174348e](https://github.com/fitchmultz/pi-zai-mcp/commit/174348edc5f8da96215faf42b069d9d46acb4c41))
+
+### What's Changed
+
+- Reject unknown Z.AI tool arguments and retire combined entrypoint (PEA-243) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/87
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.27...v0.2.28
 
 ## 0.2.27 - 2026-12-07
 
