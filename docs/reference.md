@@ -4,6 +4,8 @@
 
 Requires Pi 1.9.0 or later (see [host compatibility](development.md#host-compatibility)).
 
+Supported platforms: Apple Silicon macOS, Linux, and Android/Termux. Windows is unsupported.
+
 ## Other install options
 
 ```bash

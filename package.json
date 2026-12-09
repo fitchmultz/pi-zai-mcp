@@ -5,6 +5,11 @@
   "type": "module",
   "author": "Mitch Fultz (https://github.com/fitchmultz)",
   "license": "MIT",
+  "os": [
+    "darwin",
+    "linux",
+    "android"
+  ],
   "engines": {
     "node": ">=24.22.3 <25 || >=26.13.1"
   },
