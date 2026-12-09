@@ -5,6 +5,11 @@
   "type": "module",
   "author": "Mitch Fultz (https://github.com/fitchmultz)",
   "license": "MIT",
+  "os": [
+    "darwin",
+    "linux",
+    "android"
+  ],
   "engines": {
     "node": ">=24.22.3 <25 || >=26.13.1"
   },
@@ -28,12 +33,9 @@
   "files": [
     "extensions",
     "src",
-    "docs",
-    ".github/readme",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE",
-    "scripts"
+    "LICENSE"
   ],
   "scripts": {
     "check:compat": "npm run check",
@@ -44,14 +46,14 @@
     "lint:policy": "node scripts/check-lint-directives.mjs",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "test:quality": "node --experimental-strip-types --test test/quality-*.test.mjs",
-    "test:runtime": "node --experimental-strip-types --test test/native-runtime.test.mjs",
+    "test:quality": "node --test test/quality-*.test.mjs",
+    "test:runtime": "node --test test/native-runtime.test.mjs",
     "test": "npm run test:quality && npm run test:runtime",
     "quality": "npm run lint:agent && npm run format:check && npm run test:quality",
     "build": "npm pack --dry-run",
     "check": "npm run quality && npm run typecheck && npm run smoke && npm run test:runtime && npm run build",
     "release:dry-run": "npm run ci && npm publish --dry-run",
-    "smoke": "node --experimental-strip-types scripts/smoke.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "ci": "npm run check && npm audit --omit=dev"
   },
   "dependencies": {
@@ -59,9 +61,9 @@
     "@z_ai/mcp-server": "0.1.5"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@earendil-works/pi-tui": "1.9.0",
     "@types/node": "^24.13.3",
     "oxc-parser": "0.153.0",
     "oxfmt": "0.81.0",

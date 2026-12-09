@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const EXTENSION_NAME = "pi-zai-mcp";
 const VISION_MCP_PACKAGE = "@z_ai/mcp-server";
 const VISION_MCP_BIN = "zai-mcp-server";
 const GLM_VISION_DEFAULT_MODELS: ReadonlySet<string> = new Set(["glm-5.3-flash", "glm-5.3-flashx"]);
@@ -73,37 +72,6 @@ export type ManagedServer = ServerConfig & {
   controller?: AbortController;
   closePromise?: Promise<void>;
 };
-
-function enabledServerIds(): Set<ServerId> | undefined {
-  const raw = process.env.Z_AI_MCP_SERVERS;
-  if (raw === undefined || raw.trim().length === 0 || raw.trim().toLowerCase() === "all") {
-    return undefined;
-  }
-
-  const enabled = new Set<ServerId>();
-  const unknown: string[] = [];
-
-  for (const value of raw.split(",")) {
-    const id = value.trim().toLowerCase();
-    if (id.length === 0) {
-      continue;
-    }
-    const knownId = ALL_SERVER_IDS.find((candidate) => candidate === id);
-    if (knownId !== undefined) {
-      enabled.add(knownId);
-    } else {
-      unknown.push(id);
-    }
-  }
-
-  if (unknown.length > 0) {
-    console.warn(
-      `[${EXTENSION_NAME}] ignoring unknown Z_AI_MCP_SERVERS value(s): ${unknown.join(", ")}`,
-    );
-  }
-
-  return enabled;
-}
 
 function visionEnvironment(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -218,11 +186,6 @@ export function httpServerUrl(id: ServerId, platform: ZaiPlatform): string {
   return `https://${host}/api/mcp/${paths[id]}/mcp`;
 }
 
-export function createServers(serverIds: readonly ServerId[] = ALL_SERVER_IDS): ManagedServer[] {
+export function createServers(serverIds: readonly ServerId[]): ManagedServer[] {
   return serverIds.map((id) => SERVER_FACTORIES[id]());
-}
-
-export function legacyServerIds(): readonly ServerId[] {
-  const enabled = enabledServerIds();
-  return enabled !== undefined ? ALL_SERVER_IDS.filter((id) => enabled.has(id)) : ALL_SERVER_IDS;
 }

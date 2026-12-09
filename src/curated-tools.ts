@@ -5,181 +5,195 @@ import { Type, type Static } from "typebox";
 import type { CuratedToolConfig } from "./register-tool.ts";
 import { compactInline, searchArgs, visionArgs, zreadArgs } from "./tools.ts";
 
-const SEARCH_SCHEMA = Type.Object({
-  query: Type.String({
-    minLength: 1,
-    description: "Search query. Z.AI recommends keeping it under about 70 characters.",
-  }),
-  domain_filter: Type.Optional(
-    Type.String({
+const SEARCH_SCHEMA = Type.Object(
+  {
+    query: Type.String({
       minLength: 1,
-      description: "Optional whitelist domain, for example 'docs.z.ai' or 'github.com'.",
+      description: "Search query. Z.AI recommends keeping it under about 70 characters.",
     }),
-  ),
-  recency_filter: Type.Optional(
-    StringEnum(["oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"] as const, {
-      description: "Optional time range for search results.",
-      default: "noLimit",
+    domain_filter: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Optional whitelist domain, for example 'docs.z.ai' or 'github.com'.",
+      }),
+    ),
+    recency_filter: Type.Optional(
+      StringEnum(["oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"] as const, {
+        description: "Optional time range for search results.",
+        default: "noLimit",
+      }),
+    ),
+    content_size: Type.Optional(
+      StringEnum(["medium", "high"] as const, {
+        description:
+          "Summary size. Defaults to 'high' for more context; use 'medium' for less response context.",
+        default: "high",
+      }),
+    ),
+    location: Type.Optional(
+      StringEnum(["cn", "us"] as const, {
+        description:
+          "User region hint. Use 'cn' for Chinese-region queries, 'us' for non-Chinese-region queries.",
+        default: "cn",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+const READER_SCHEMA = Type.Object(
+  {
+    url: Type.String({
+      format: "uri",
+      description: "URL to fetch and convert into model-friendly input.",
     }),
-  ),
-  content_size: Type.Optional(
-    StringEnum(["medium", "high"] as const, {
+    timeout: Type.Optional(
+      Type.Integer({ minimum: 1, description: "Request timeout in seconds. Z.AI default is 20." }),
+    ),
+    no_cache: Type.Optional(Type.Boolean({ description: "Disable Z.AI reader cache." })),
+    return_format: Type.Optional(
+      StringEnum(["markdown", "text"] as const, {
+        description: "Return Markdown or plain text.",
+        default: "markdown",
+      }),
+    ),
+    retain_images: Type.Optional(
+      Type.Boolean({
+        description: "Keep image references in the returned content. Default true upstream.",
+      }),
+    ),
+    no_gfm: Type.Optional(
+      Type.Boolean({ description: "Disable GitHub Flavored Markdown output." }),
+    ),
+    keep_img_data_url: Type.Optional(
+      Type.Boolean({ description: "Keep image data URLs. Default false upstream." }),
+    ),
+    with_images_summary: Type.Optional(
+      Type.Boolean({ description: "Include a summary of images found on the page." }),
+    ),
+    with_links_summary: Type.Optional(
+      Type.Boolean({ description: "Include a summary of links found on the page." }),
+    ),
+  },
+  { additionalProperties: false },
+);
+const ZREAD_SCHEMA = Type.Object(
+  {
+    action: StringEnum(["search_doc", "read_file", "get_repo_structure"] as const, {
       description:
-        "Summary size. Defaults to 'high' for more context; use 'medium' for less response context.",
-      default: "high",
+        "Repository action: search_doc searches docs/issues/commits, read_file reads one file, get_repo_structure lists directories/files.",
     }),
-  ),
-  location: Type.Optional(
-    StringEnum(["cn", "us"] as const, {
-      description:
-        "User region hint. Use 'cn' for Chinese-region queries, 'us' for non-Chinese-region queries.",
-      default: "cn",
+    repo_name: Type.String({
+      minLength: 3,
+      pattern: "^[^/\\s]+/[^/\\s]+$",
+      description: "Public GitHub repository in owner/repo form, for example 'vitejs/vite'.",
     }),
-  ),
-});
-const READER_SCHEMA = Type.Object({
-  url: Type.String({
-    format: "uri",
-    description: "URL to fetch and convert into model-friendly input.",
-  }),
-  timeout: Type.Optional(
-    Type.Integer({ minimum: 1, description: "Request timeout in seconds. Z.AI default is 20." }),
-  ),
-  no_cache: Type.Optional(Type.Boolean({ description: "Disable Z.AI reader cache." })),
-  return_format: Type.Optional(
-    StringEnum(["markdown", "text"] as const, {
-      description: "Return Markdown or plain text.",
-      default: "markdown",
-    }),
-  ),
-  retain_images: Type.Optional(
-    Type.Boolean({
-      description: "Keep image references in the returned content. Default true upstream.",
-    }),
-  ),
-  no_gfm: Type.Optional(Type.Boolean({ description: "Disable GitHub Flavored Markdown output." })),
-  keep_img_data_url: Type.Optional(
-    Type.Boolean({ description: "Keep image data URLs. Default false upstream." }),
-  ),
-  with_images_summary: Type.Optional(
-    Type.Boolean({ description: "Include a summary of images found on the page." }),
-  ),
-  with_links_summary: Type.Optional(
-    Type.Boolean({ description: "Include a summary of links found on the page." }),
-  ),
-});
-const ZREAD_SCHEMA = Type.Object({
-  action: StringEnum(["search_doc", "read_file", "get_repo_structure"] as const, {
-    description:
-      "Repository action: search_doc searches docs/issues/commits, read_file reads one file, get_repo_structure lists directories/files.",
-  }),
-  repo_name: Type.String({
-    minLength: 3,
-    pattern: "^[^/\\s]+/[^/\\s]+$",
-    description: "Public GitHub repository in owner/repo form, for example 'vitejs/vite'.",
-  }),
-  query: Type.Optional(
-    Type.String({
+    query: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Required for search_doc: keywords or question about the repository.",
+      }),
+    ),
+    language: Type.Optional(
+      StringEnum(["en", "zh"] as const, {
+        description: "Optional search_doc response language hint.",
+        default: "en",
+      }),
+    ),
+    file_path: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Required for read_file: repository-relative file path.",
+      }),
+    ),
+    dir_path: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Optional for get_repo_structure: directory path; default is repository root.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+const VISION_SCHEMA = Type.Object(
+  {
+    action: StringEnum(
+      [
+        "ui_to_artifact",
+        "extract_text_from_screenshot",
+        "diagnose_error_screenshot",
+        "understand_technical_diagram",
+        "analyze_data_visualization",
+        "ui_diff_check",
+        "analyze_image",
+        "analyze_video",
+      ] as const,
+      {
+        description:
+          "Vision action. Choose the most specific action; use analyze_image only as a fallback. Local images: JPG/JPEG/PNG up to 5 MiB; local videos: MP4/MOV/M4V up to 8 MiB.",
+      },
+    ),
+    image_source: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description:
+          "Local JPG/JPEG/PNG up to 5 MiB (relative to the session directory), or HTTP/HTTPS URL. Required for single-image actions except ui_diff_check and analyze_video.",
+      }),
+    ),
+    expected_image_source: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Required for ui_diff_check: expected/reference UI screenshot path or URL.",
+      }),
+    ),
+    actual_image_source: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Required for ui_diff_check: actual/implemented UI screenshot path or URL.",
+      }),
+    ),
+    video_source: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description:
+          "Required for analyze_video: local MP4/MOV/M4V up to 8 MiB (relative to the session directory), or HTTP/HTTPS video URL.",
+      }),
+    ),
+    prompt: Type.String({
       minLength: 1,
-      description: "Required for search_doc: keywords or question about the repository.",
-    }),
-  ),
-  language: Type.Optional(
-    StringEnum(["en", "zh"] as const, {
-      description: "Optional search_doc response language hint.",
-      default: "en",
-    }),
-  ),
-  file_path: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description: "Required for read_file: repository-relative file path.",
-    }),
-  ),
-  dir_path: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description: "Optional for get_repo_structure: directory path; default is repository root.",
-    }),
-  ),
-});
-const VISION_SCHEMA = Type.Object({
-  action: StringEnum(
-    [
-      "ui_to_artifact",
-      "extract_text_from_screenshot",
-      "diagnose_error_screenshot",
-      "understand_technical_diagram",
-      "analyze_data_visualization",
-      "ui_diff_check",
-      "analyze_image",
-      "analyze_video",
-    ] as const,
-    {
       description:
-        "Vision action. Choose the most specific action; use analyze_image only as a fallback. Local images: JPG/JPEG/PNG up to 5 MiB; local videos: MP4/MOV/M4V up to 8 MiB.",
-    },
-  ),
-  image_source: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description:
-        "Local JPG/JPEG/PNG up to 5 MiB (relative to the session directory), or HTTP/HTTPS URL. Required for single-image actions except ui_diff_check and analyze_video.",
+        "Specific instructions for what to analyze, extract, compare, diagnose, or generate.",
     }),
-  ),
-  expected_image_source: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description: "Required for ui_diff_check: expected/reference UI screenshot path or URL.",
-    }),
-  ),
-  actual_image_source: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description: "Required for ui_diff_check: actual/implemented UI screenshot path or URL.",
-    }),
-  ),
-  video_source: Type.Optional(
-    Type.String({
-      minLength: 1,
-      description:
-        "Required for analyze_video: local MP4/MOV/M4V up to 8 MiB (relative to the session directory), or HTTP/HTTPS video URL.",
-    }),
-  ),
-  prompt: Type.String({
-    minLength: 1,
-    description:
-      "Specific instructions for what to analyze, extract, compare, diagnose, or generate.",
-  }),
-  output_type: Type.Optional(
-    StringEnum(["code", "prompt", "spec", "description"] as const, {
-      description: "Required for ui_to_artifact: desired artifact type.",
-    }),
-  ),
-  programming_language: Type.Optional(
-    Type.String({
-      description:
-        "Optional for OCR/code screenshots: programming language such as 'python' or 'typescript'.",
-    }),
-  ),
-  context: Type.Optional(
-    Type.String({
-      description:
-        "Optional for error diagnosis: when/where the error happened, command run, app context, etc.",
-    }),
-  ),
-  diagram_type: Type.Optional(
-    Type.String({
-      description: "Optional for diagrams: architecture, flowchart, UML, ER, sequence, etc.",
-    }),
-  ),
-  analysis_focus: Type.Optional(
-    Type.String({
-      description:
-        "Optional for data visualizations: trends, anomalies, comparisons, metrics, etc.",
-    }),
-  ),
-});
+    output_type: Type.Optional(
+      StringEnum(["code", "prompt", "spec", "description"] as const, {
+        description: "Required for ui_to_artifact: desired artifact type.",
+      }),
+    ),
+    programming_language: Type.Optional(
+      Type.String({
+        description:
+          "Optional for OCR/code screenshots: programming language such as 'python' or 'typescript'.",
+      }),
+    ),
+    context: Type.Optional(
+      Type.String({
+        description:
+          "Optional for error diagnosis: when/where the error happened, command run, app context, etc.",
+      }),
+    ),
+    diagram_type: Type.Optional(
+      Type.String({
+        description: "Optional for diagrams: architecture, flowchart, UML, ER, sequence, etc.",
+      }),
+    ),
+    analysis_focus: Type.Optional(
+      Type.String({
+        description:
+          "Optional for data visualizations: trends, anomalies, comparisons, metrics, etc.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
 
 function renderToolCall(
   title: string,

@@ -6,8 +6,11 @@ import { ModelRuntime, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { testHelpers, default as zaiMcpExtension } from "../src/index.ts";
+import { testHelpers } from "../src/index.ts";
 import zaiMcpSearch from "../extensions/zai-mcp-search.ts";
+import zaiMcpReader from "../extensions/zai-mcp-reader.ts";
+import zaiMcpZread from "../extensions/zai-mcp-zread.ts";
+import zaiMcpVision from "../extensions/zai-mcp-vision.ts";
 import zaiMcpStatus from "../extensions/zai-mcp-status.ts";
 
 /** @typedef {import("@earendil-works/pi-coding-agent").ToolDefinition<import("typebox").TSchema, import("../src/register-tool.ts").CuratedDetails, unknown>} NativeTool */
@@ -36,29 +39,12 @@ function restoreEnv() {
   process.env = { ...savedEnv };
 }
 
-/** @param {() => void} fn */
-function captureWarn(fn) {
-  const original = console.warn;
-  /** @type {string[]} */
-  const warnings = [];
-  console.warn = (message) => {
-    warnings.push(String(message));
-  };
-  try {
-    fn();
-    return warnings;
-  } finally {
-    console.warn = original;
-  }
-}
-
-function loadExtension(env = {}, extension = zaiMcpExtension) {
+function loadExtensions() {
   restoreEnv();
-  delete process.env.Z_AI_MCP_SERVERS;
   delete process.env.Z_AI_API_KEY;
   delete process.env.ZAI_API_KEY;
   delete process.env.PI_CODING_AGENT_DIR;
-  Object.assign(process.env, { Z_AI_API_KEY: "test-key", ...env });
+  process.env.Z_AI_API_KEY = "test-key";
 
   /** @type {SmokeTool[]} */
   const tools = [];
@@ -88,10 +74,10 @@ function loadExtension(env = {}, extension = zaiMcpExtension) {
       };
     },
   };
-  const warnings = captureWarn(() => {
+  for (const extension of [zaiMcpSearch, zaiMcpReader, zaiMcpZread, zaiMcpVision, zaiMcpStatus]) {
     extension(pi);
-  });
-  return { tools, commands, warnings, sessionStartHandlers };
+  }
+  return { tools, commands, sessionStartHandlers };
 }
 
 /** @param {NodeJS.WriteStream} stream @param {() => Promise<void>} fn */
@@ -110,7 +96,7 @@ function patchWrite(stream, fn) {
     });
 }
 
-const loaded = loadExtension();
+const loaded = loadExtensions();
 assert.deepStrictEqual(loaded.tools.map(toolName), [
   "z_ai_search",
   "z_ai_reader",
@@ -118,10 +104,6 @@ assert.deepStrictEqual(loaded.tools.map(toolName), [
   "z_ai_vision",
 ]);
 assert.ok(loaded.commands.has("zai-mcp-status"));
-
-const searchOnly = loadExtension({ Z_AI_MCP_SERVERS: "search,unknown" });
-assert.deepStrictEqual(searchOnly.tools.map(toolName), ["z_ai_search"]);
-assert.match(searchOnly.warnings.join("\n"), /ignoring unknown Z_AI_MCP_SERVERS/);
 
 for (const tool of loaded.tools) {
   assert.ok(
@@ -134,16 +116,6 @@ for (const tool of loaded.tools) {
     `${tool.name} names itself in every prompt guideline`,
   );
 }
-assert.deepStrictEqual(
-  loadExtension({ Z_AI_MCP_SERVERS: "reader" }, zaiMcpSearch).tools.map(toolName),
-  ["z_ai_search"],
-);
-assert.deepStrictEqual(loadExtension({}, zaiMcpStatus).tools, []);
-
-const none = loadExtension({ Z_AI_MCP_SERVERS: "unknown" });
-assert.strictEqual(none.tools.length, 0);
-assert.match(none.warnings.join("\n"), /no Z\.AI MCP servers enabled/);
-
 assert.deepStrictEqual(
   testHelpers.searchArgs({ query: "current pi docs", content_size: "medium" }),
   {
@@ -484,7 +456,7 @@ try {
   await rm(commandAgentDir, { recursive: true, force: true });
 }
 
-const statusLoaded = loadExtension();
+const statusLoaded = loadExtensions();
 const sessionManager = {};
 const emptyRegistry = {
   getAll: () => [],

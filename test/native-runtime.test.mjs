@@ -272,6 +272,25 @@ async function verifySearch(session, notifications, fixture) {
     "z_ai_vision",
     "z_ai_zread",
   ]);
+  for (const [name, args] of Object.entries({
+    z_ai_search: { query: "schema test" },
+    z_ai_reader: { url: "https://example.com" },
+    z_ai_zread: { action: "get_repo_structure", repo_name: "owner/repo" },
+    z_ai_vision: { action: "analyze_image", prompt: "schema test" },
+  })) {
+    const tool = session.extensionRunner.getToolDefinition(name);
+    assert.ok(tool !== undefined);
+    assert.throws(
+      () =>
+        validateToolArguments(tool, {
+          type: "toolCall",
+          id: name,
+          name,
+          arguments: { ...args, misspelled: true },
+        }),
+      /misspelled: unknown field/u,
+    );
+  }
   await session.prompt("/zai-mcp-status");
   const statusJson = notifications.at(-1);
   assert.ok(statusJson !== undefined);
@@ -588,10 +607,8 @@ async function verifyFailureOutput(session) {
       (await readFile(file, "utf8")).endsWith(scenario.full),
       "private saved failure preserves every original body byte",
     );
-    if (process.platform !== "win32") {
-      assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
-      assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
-    }
+    assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
+    assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
     await rm(dirname(file), { recursive: true, force: true });
   }
 }
@@ -969,10 +986,8 @@ await test(
       await t.test("closed and expired MCP sessions recover only on the next explicit call", () =>
         verifyConnectionRecovery(session, notifications, http),
       );
-      await t.test(
-        "native large output is private even under shared temp and umask 022",
-        { skip: process.platform === "win32" },
-        () => verifyPrivateOutput(session),
+      await t.test("native large output is private even under shared temp and umask 022", () =>
+        verifyPrivateOutput(session),
       );
       await t.test(
         "large MCP and SDK failures stay bounded and private; small errors retain identity",
