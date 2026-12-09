@@ -20,7 +20,7 @@ tmpdir="$(mktemp -d)" && cd "$tmpdir" && pi install -l /path/to/pi-zai-mcp
 
 ## Host compatibility
 
-Tested against Pi **1.8.0+** (official Pi and `fitchmultz/pi`) on Node.js `>=24.22.3 <25 || >=26.13.1`. Host packages stay optional `*` peers so package managers do not hard-pin Pi.
+Tested against [supported Pi hosts](reference.md) (official Pi and `fitchmultz/pi`) on Node.js `>=24.22.3 <25 || >=26.13.1`. Host packages stay optional `*` peers so package managers do not hard-pin Pi.
 
 ## Verify this repo
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+- Manage individual Z.AI tools with `pi config`. The old all-in-one entrypoint and `Z_AI_MCP_SERVERS` setting are removed (PEA-243).
+- Z.AI tools reject unknown arguments, and compact results show the configured expand shortcut (PEA-243).
+
 ## 0.2.27 - 2026-12-07
 
 <!-- npm-release:unreleased:start -->

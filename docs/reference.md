@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-Requires Pi 1.8.0+ (see [host compatibility](development.md#host-compatibility)).
+Requires Pi 1.9.0 or later (see [host compatibility](development.md#host-compatibility)).
 
 ## Other install options
 
@@ -14,14 +14,13 @@ Z_AI_API_KEY="your_z_ai_api_key" pi -e npm:pi-zai-mcp
 pi install https://github.com/fitchmultz/pi-zai-mcp
 ```
 
-For local clones, see [development setup](development.md#local-setup). Disable individual tools via `pi config` (each server ships as `extensions/zai-mcp-*.ts`), or set `Z_AI_MCP_SERVERS=search,reader,zread` for legacy/direct runs.
+For local clones, see [development setup](development.md#local-setup). Disable individual tools via `pi config` (each server ships as `extensions/zai-mcp-*.ts`).
 
 ## Configure
 
 | Variable                                                    | Required | Default                     | Purpose                                                                                                                |
 | ----------------------------------------------------------- | -------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `Z_AI_API_KEY` / `ZAI_API_KEY` / `ZAI_CODING_CN_API_KEY`    | Yes*     | —                           | Bearer key for HTTP MCP and vision stdio server (env vars override Pi's stored provider key).                          |
-| `Z_AI_MCP_SERVERS`                                          | No       | `all`                       | Legacy comma-separated allowlist (`search`, `reader`, `zread`, `vision`) for `extensions/zai-mcp.ts`.                  |
 | `Z_AI_MCP_TIMEOUT_MS`                                       | No       | `300000`                    | Per-connection/request timeout in ms (MCP progress notifications reset the timer).                                     |
 | `Z_AI_MODE` / `PLATFORM_MODE`                               | No       | credential platform         | Vision platform override (`ZAI` global or `ZHIPU` China/BigModel; `PLATFORM_MODE` wins).                               |
 | `Z_AI_VISION_MODEL`                                         | No       | `glm-5.3-flash`             | Bundled vision server model override.                                                                                  |

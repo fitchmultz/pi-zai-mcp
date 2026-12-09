@@ -15,13 +15,7 @@ import {
   registerStatusCommand,
   warnOnceIfMissingApiKey,
 } from "./runtime-state.ts";
-import {
-  ALL_SERVER_IDS,
-  createServers,
-  legacyServerIds,
-  type ManagedServer,
-  type ServerId,
-} from "./servers.ts";
+import { ALL_SERVER_IDS, createServers, type ManagedServer, type ServerId } from "./servers.ts";
 import { getServiceAuth, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
@@ -115,14 +109,8 @@ export function registerZaiMcpStatusCommand(pi: ZaiExtensionAPI): void {
   registerStatusCommand(pi, (session) => JSON.stringify(activeServerStatus(session), null, 2));
 }
 
-export function registerZaiMcpServers(
-  pi: ZaiExtensionAPI,
-  serverIds: readonly ServerId[] = ALL_SERVER_IDS,
-): void {
+export function registerZaiMcpServers(pi: ZaiExtensionAPI, serverIds: readonly ServerId[]): void {
   const servers = createServers(serverIds);
-  if (servers.length === 0) {
-    console.warn(`[${EXTENSION_NAME}] no Z.AI MCP servers enabled; no tools registered.`);
-  }
   registerConfiguredTools(pi, servers);
   // Only resources in the live session receive session_start; a host may load and drop others.
   // A host may also bind multiple sessions to one loaded extension instance, so track per session.
@@ -165,11 +153,6 @@ export function registerZaiMcpServers(
   });
 }
 
-export function createZaiMcpExtension(pi: ZaiExtensionAPI): void {
-  registerZaiMcpServers(pi, legacyServerIds());
-  registerZaiMcpStatusCommand(pi);
-}
-
 export const testHelpers = {
   closeServers,
   connectWith,
@@ -179,7 +162,3 @@ export const testHelpers = {
   truncateForTool,
   visionArgs,
 };
-
-export default function zaiMcpExtension(pi: ZaiExtensionAPI): void {
-  createZaiMcpExtension(pi);
-}

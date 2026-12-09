@@ -166,7 +166,7 @@ function renderFinishedResult(
       : theme.fg("toolOutput", limited.text);
   let header = resultHeader(details, failed, theme);
   if (!expanded && (limited.omittedLines > 0 || text.length > byteLimit)) {
-    header += ` ${theme.fg("muted", `(${keyHint("app.tools.expand", "for more")})`)}`;
+    header += ` ${theme.fg("muted", `(${keyHint("app.tools.expand", "to expand")})`)}`;
   }
   const footer = renderFooter(details, limited.omittedLines, theme);
   return new Text(`${header}\n${body}${footer}`, 0, 0);
