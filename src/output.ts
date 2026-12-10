@@ -120,7 +120,7 @@ export async function truncateForTool(
       return {
         content:
           truncation.content +
-          "\n\n[Z.ai MCP output truncated. Full output was not saved because a private directory could not be secured.]",
+          "\n\n[Z.ai MCP output truncated. Full output was not saved because the Windows user-profile spill directory was unavailable or redirected.]",
         details: { truncated: true },
       };
     }
