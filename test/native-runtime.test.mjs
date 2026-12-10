@@ -482,23 +482,33 @@ async function verifyPrivateOutput(session) {
       session.extensionRunner.createToolContext("fixture-call", undefined),
     );
     assert.ok(isRecord(large.structuredContent));
-    const file = large.structuredContent.file;
-    assert.ok(typeof file === "string");
     assert.strictEqual(large.structuredContent.truncated, true);
-    const fullOutput = "private search result" + "\n\nprivate search result".repeat(159_999);
-    assert.strictEqual(
-      await readFile(file, "utf8"),
-      fullOutput,
-      "all 160000 wire blocks remain retrievable in original order",
-    );
-    assert.match(textContent(large), /Full output saved to:/);
-    assert.strictEqual((await stat(sharedTemp)).mode & 0o777, 0o777);
-    assert.strictEqual(
-      (await stat(dirname(file))).mode & 0o777,
-      0o700,
-      "saved output directory must be private",
-    );
-    assert.strictEqual((await stat(file)).mode & 0o777, 0o600, "saved output file must be private");
+    if (process.platform === "win32") {
+      assert.strictEqual(large.structuredContent.file, undefined);
+      assert.match(textContent(large), /Full output is not saved to disk on Windows/u);
+      assert.doesNotMatch(textContent(large), /Full output saved to:/u);
+    } else {
+      const file = large.structuredContent.file;
+      assert.ok(typeof file === "string");
+      const fullOutput = "private search result" + "\n\nprivate search result".repeat(159_999);
+      assert.strictEqual(
+        await readFile(file, "utf8"),
+        fullOutput,
+        "all 160000 wire blocks remain retrievable in original order",
+      );
+      assert.match(textContent(large), /Full output saved to:/);
+      assert.strictEqual((await stat(sharedTemp)).mode & 0o777, 0o777);
+      assert.strictEqual(
+        (await stat(dirname(file))).mode & 0o777,
+        0o700,
+        "saved output directory must be private",
+      );
+      assert.strictEqual(
+        (await stat(file)).mode & 0o777,
+        0o600,
+        "saved output file must be private",
+      );
+    }
   } finally {
     process.umask(previousUmask);
     if (previousTemp === undefined) {
@@ -654,18 +664,20 @@ async function verifyFailureOutput(session) {
       Buffer.byteLength(failure.message) < 52_000,
       "upstream failures cannot flood model context",
     );
-    const file = /Full output saved to: ([^\]]+)\]/.exec(failure.message)?.[1];
-    assert.ok(file !== undefined, "oversized failures retain a full-output recovery path");
-    assert.ok(
-      (await readFile(file, "utf8")).endsWith(scenario.full),
-      "private saved failure preserves every original body byte",
-    );
-    // Windows does not expose POSIX permission bits.
-    if (process.platform !== "win32") {
+    if (process.platform === "win32") {
+      assert.match(failure.message, /Full output is not saved to disk on Windows/u);
+      assert.doesNotMatch(failure.message, /Full output saved to:/u);
+    } else {
+      const file = /Full output saved to: ([^\]]+)\]/.exec(failure.message)?.[1];
+      assert.ok(file !== undefined, "oversized failures retain a full-output recovery path");
+      assert.ok(
+        (await readFile(file, "utf8")).endsWith(scenario.full),
+        "private saved failure preserves every original body byte",
+      );
       assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
       assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+      await rm(dirname(file), { recursive: true, force: true });
     }
-    await rm(dirname(file), { recursive: true, force: true });
   }
 }
 
