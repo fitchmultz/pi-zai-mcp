@@ -38,11 +38,11 @@ import { getActiveServers } from "../src/runtime-state.ts";
 import { createServers } from "../src/servers.ts";
 import { isRecord } from "../src/tools.ts";
 
-await test("package manifest allows tested platforms and best-effort Windows installs", async () => {
+await test("package manifest does not restrict installation by OS", async () => {
   /** @type {unknown} */
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(isRecord(manifest));
-  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+  assert.equal(manifest.os, undefined);
 });
 
 await test("vision preload uses a file URL and the vendor entry point uses a filesystem path", () => {
@@ -56,12 +56,8 @@ await test("vision preload uses a file URL and the vendor entry point uses a fil
   assert.ok(entry !== undefined && isAbsolute(entry));
 });
 
-await test("Windows spills use the verified profile path, never shared TEMP", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
-  const profile = join(root, "profile");
-  const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
-  const sharedTemp = join(root, "shared-temp");
-  await mkdir(sharedTemp);
+await test("Windows returns bounded preview without writing an unverified disk spill", async (t) => {
+  const sharedTemp = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
   const oldEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
   Object.assign(process.env, { TEMP: sharedTemp, TMP: sharedTemp, TMPDIR: sharedTemp });
   t.after(async () => {
@@ -72,42 +68,15 @@ await test("Windows spills use the verified profile path, never shared TEMP", as
         process.env[key] = value;
       }
     }
-    await rm(root, { recursive: true, force: true });
+    await rm(sharedTemp, { recursive: true, force: true });
   });
 
   const marker = "full-output-tail";
   const input = "long response\n".repeat(10_000) + marker;
-  let deniedChecks = 0;
-  const withheld = await truncateForTool(input, {
-    platform: "win32",
-    windowsProfileDir: () => profile,
-    prepareWindowsDir: async (candidateProfile, dir) => {
-      assert.equal(candidateProfile, profile);
-      assert.equal(dirname(dir), privateRoot);
-      await assert.rejects(access(dir), { code: "ENOENT" });
-      deniedChecks += 1;
-      throw new Error("Parent DACL grants FILE_DELETE_CHILD to an untrusted principal.");
-    },
-  });
-  assert.equal(deniedChecks, 1);
+  const withheld = await truncateForTool(input, { platform: "win32" });
   assert.deepEqual(withheld.details, { truncated: true });
-  assert.match(withheld.content, /Full output was not saved/u);
+  assert.match(withheld.content, /Full output is not saved to disk on Windows/u);
   assert.ok(!withheld.content.includes(marker));
-  await assert.rejects(access(privateRoot), { code: "ENOENT" });
-
-  const saved = await truncateForTool(input, {
-    platform: "win32",
-    windowsProfileDir: () => profile,
-    prepareWindowsDir: async (candidateProfile, dir) => {
-      assert.equal(candidateProfile, profile);
-      assert.equal(dirname(dir), privateRoot);
-      await mkdir(dir, { recursive: true });
-      assert.deepEqual(await readdir(dir), []);
-    },
-  });
-  assert.ok(saved.details.file !== undefined);
-  assert.equal(dirname(dirname(saved.details.file)), privateRoot);
-  assert.equal(await readFile(saved.details.file, "utf8"), input);
   assert.deepEqual(await readdir(sharedTemp), []);
 });
 
@@ -499,6 +468,21 @@ async function verifySearch(session, notifications, fixture) {
 async function verifyPrivateOutput(session) {
   const search = session.extensionRunner.getToolDefinition("z_ai_search");
   assert.ok(search !== undefined);
+  if (process.platform === "win32") {
+    const large = await search.execute(
+      "search-large",
+      { query: "large-output" },
+      undefined,
+      undefined,
+      session.extensionRunner.createToolContext("fixture-call", undefined),
+    );
+    assert.ok(isRecord(large.structuredContent));
+    assert.strictEqual(large.structuredContent.truncated, true);
+    assert.strictEqual(large.structuredContent.file, undefined);
+    assert.match(textContent(large), /Full output is not saved to disk on Windows/u);
+    assert.doesNotMatch(textContent(large), /Full output saved to:/u);
+    return;
+  }
   const sharedTemp = await mkdtemp("/tmp/zai-mcp-shared-");
   await chmod(sharedTemp, 0o777);
   const previousTemp = process.env.TMPDIR;
@@ -513,9 +497,9 @@ async function verifyPrivateOutput(session) {
       session.extensionRunner.createToolContext("fixture-call", undefined),
     );
     assert.ok(isRecord(large.structuredContent));
+    assert.strictEqual(large.structuredContent.truncated, true);
     const file = large.structuredContent.file;
     assert.ok(typeof file === "string");
-    assert.strictEqual(large.structuredContent.truncated, true);
     const fullOutput = "private search result" + "\n\nprivate search result".repeat(159_999);
     assert.strictEqual(
       await readFile(file, "utf8"),
@@ -685,18 +669,20 @@ async function verifyFailureOutput(session) {
       Buffer.byteLength(failure.message) < 52_000,
       "upstream failures cannot flood model context",
     );
-    const file = /Full output saved to: ([^\]]+)\]/.exec(failure.message)?.[1];
-    assert.ok(file !== undefined, "oversized failures retain a full-output recovery path");
-    assert.ok(
-      (await readFile(file, "utf8")).endsWith(scenario.full),
-      "private saved failure preserves every original body byte",
-    );
-    // Windows does not expose POSIX permission bits.
-    if (process.platform !== "win32") {
+    if (process.platform === "win32") {
+      assert.match(failure.message, /Full output is not saved to disk on Windows/u);
+      assert.doesNotMatch(failure.message, /Full output saved to:/u);
+    } else {
+      const file = /Full output saved to: ([^\]]+)\]/.exec(failure.message)?.[1];
+      assert.ok(file !== undefined, "oversized failures retain a full-output recovery path");
+      assert.ok(
+        (await readFile(file, "utf8")).endsWith(scenario.full),
+        "private saved failure preserves every original body byte",
+      );
       assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
       assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+      await rm(dirname(file), { recursive: true, force: true });
     }
-    await rm(dirname(file), { recursive: true, force: true });
   }
 }
 
@@ -1073,10 +1059,8 @@ await test(
       await t.test("closed and expired MCP sessions recover only on the next explicit call", () =>
         verifyConnectionRecovery(session, notifications, http),
       );
-      await t.test(
-        "native large output is private even under shared temp and umask 022",
-        { skip: process.platform === "win32" },
-        () => verifyPrivateOutput(session),
+      await t.test("native large output is private even under shared temp and umask 022", () =>
+        verifyPrivateOutput(session),
       );
       await t.test(
         "large MCP and SDK failures stay bounded and private; small errors retain identity",
