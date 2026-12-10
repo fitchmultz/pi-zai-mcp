@@ -27,6 +27,13 @@ import { getActiveServers } from "../src/runtime-state.ts";
 import { createServers } from "../src/servers.ts";
 import { isRecord } from "../src/tools.ts";
 
+await test("package manifest allows tested platforms and best-effort Windows installs", async () => {
+  /** @type {unknown} */
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(isRecord(manifest));
+  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+});
+
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
 /** @typedef {import("node:test").TestContext} TestContext */
 /** @typedef {import("@earendil-works/pi-coding-agent").AgentSession} NativeSession */
@@ -607,8 +614,11 @@ async function verifyFailureOutput(session) {
       (await readFile(file, "utf8")).endsWith(scenario.full),
       "private saved failure preserves every original body byte",
     );
-    assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
-    assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+    // Windows does not expose POSIX permission bits.
+    if (process.platform !== "win32") {
+      assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
+      assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+    }
     await rm(dirname(file), { recursive: true, force: true });
   }
 }
@@ -986,8 +996,10 @@ await test(
       await t.test("closed and expired MCP sessions recover only on the next explicit call", () =>
         verifyConnectionRecovery(session, notifications, http),
       );
-      await t.test("native large output is private even under shared temp and umask 022", () =>
-        verifyPrivateOutput(session),
+      await t.test(
+        "native large output is private even under shared temp and umask 022",
+        { skip: process.platform === "win32" },
+        () => verifyPrivateOutput(session),
       );
       await t.test(
         "large MCP and SDK failures stay bounded and private; small errors retain identity",

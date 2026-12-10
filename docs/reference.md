@@ -4,7 +4,7 @@
 
 Requires Pi 1.9.0 or later (see [host compatibility](development.md#host-compatibility)).
 
-Supported platforms: Apple Silicon macOS, Linux, and Android/Termux. Windows is unsupported.
+Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
 
 ## Other install options
 

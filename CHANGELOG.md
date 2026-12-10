@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- Install on Windows with best-effort support.
+
 ## 0.2.28 - 2026-12-09
 
 <!-- npm-release:unreleased:start -->

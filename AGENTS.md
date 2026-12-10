@@ -1,6 +1,6 @@
 # pi-zai-mcp
 
-Supported platforms: Apple Silicon macOS, Linux, and Android/Termux. Windows is unsupported.
+Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
 
 Unofficial Pi package exposing four curated Z.AI MCP tools (`z_ai_search`, `z_ai_reader`, `z_ai_zread`, `z_ai_vision`) across split extension entrypoints plus `/zai-mcp-status`.
 

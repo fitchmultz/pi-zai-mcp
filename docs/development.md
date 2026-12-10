@@ -20,6 +20,8 @@ tmpdir="$(mktemp -d)" && cd "$tmpdir" && pi install -l /path/to/pi-zai-mcp
 
 ## Host compatibility
 
+Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
+
 Tested against [supported Pi hosts](reference.md) (official Pi and `fitchmultz/pi`) on Node.js `>=24.22.3 <25 || >=26.13.1`. Host packages stay optional `*` peers so package managers do not hard-pin Pi.
 
 ## Verify this repo
