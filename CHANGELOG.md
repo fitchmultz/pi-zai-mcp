@@ -4,7 +4,21 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.30 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+
 - npm no longer blocks installation on unlisted operating systems.
+
+<!-- npm-release:unreleased:end -->
+
+- Simplify Windows spill storage and remove the npm OS allowlist (#89) ([df16b63](https://github.com/fitchmultz/pi-zai-mcp/commit/df16b63edb13e765ab649ebf3f65615e04d6e490))
+
+### What's Changed
+
+- Simplify Windows spill storage and remove the npm OS allowlist by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/89
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.29...v0.2.30
 
 ## 0.2.29 - 2026-12-10
 
