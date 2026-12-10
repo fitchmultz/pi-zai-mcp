@@ -686,10 +686,10 @@ async function verifyFailureOutput(session) {
   }
 }
 
-/** @param {NativeSession} session @param {HttpFixture} http */
-async function verifyChinaHttp(session, http) {
+/** @param {NativeSession} session @param {HttpFixture} http @param {string} apiKey */
+async function verifyChinaHttp(session, http, apiKey) {
   delete process.env.Z_AI_API_KEY;
-  process.env.ZAI_CODING_CN_API_KEY = "synthetic-cn-credential";
+  process.env.ZAI_CODING_CN_API_KEY = apiKey;
   await session.reload();
   const start = http.urls.length;
   await invoke(session, "z_ai_search", { query: "CN fixture" });
@@ -1067,9 +1067,15 @@ await test(
         () => verifyFailureOutput(session),
       );
       await verifyReload(session, connected, http.terminations);
-      await t.test("China credentials route all three HTTP services to BigModel", () =>
-        verifyChinaHttp(session, http),
-      );
+      for (const { form, apiKey } of [
+        { form: "plain", apiKey: "synthetic-cn-credential" },
+        { form: "Bearer-prefixed", apiKey: "  bEaReR   synthetic-cn-credential  " },
+      ]) {
+        await t.test(
+          `all three BigModel services receive one Bearer prefix for a ${form} key`,
+          () => verifyChinaHttp(session, http, apiKey),
+        );
+      }
       const image = join(fixture.root, "image.png");
       await writeFile(
         image,

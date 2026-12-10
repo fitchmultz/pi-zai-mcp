@@ -170,12 +170,13 @@ async function connect(
     }
     const client = new Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
     if (owner.kind === "http") {
+      const key = auth.key.trim().replace(/^Bearer +/i, "");
       return {
         client,
         transport: new StreamableHTTPClientTransport(
           new URL(httpServerUrl(owner.id, auth.platform)),
           {
-            requestInit: { headers: { Authorization: `Bearer ${auth.key}` } },
+            requestInit: { headers: { Authorization: `Bearer ${key}` } },
           },
         ),
       };
