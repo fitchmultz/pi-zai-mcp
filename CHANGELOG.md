@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.32 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Normalize Z.AI HTTP bearer auth and update vision server (#92) ([a619195](https://github.com/fitchmultz/pi-zai-mcp/commit/a619195c175635067c78d99949297d7bb0c8d421))
+
+### What's Changed
+
+- Normalize Z.AI HTTP bearer auth and update vision server by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/92
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.31...v0.2.32
+
 ## 0.2.31 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->
