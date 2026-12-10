@@ -1059,10 +1059,8 @@ await test(
       await t.test("closed and expired MCP sessions recover only on the next explicit call", () =>
         verifyConnectionRecovery(session, notifications, http),
       );
-      await t.test(
-        "native large output is private even under shared temp and umask 022",
-        { skip: process.platform === "win32" },
-        () => verifyPrivateOutput(session),
+      await t.test("native large output is private even under shared temp and umask 022", () =>
+        verifyPrivateOutput(session),
       );
       await t.test(
         "large MCP and SDK failures stay bounded and private; small errors retain identity",
