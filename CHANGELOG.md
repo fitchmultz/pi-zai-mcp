@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.31 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Correct POSIX output spill permissions in README (#90) ([455f81f](https://github.com/fitchmultz/pi-zai-mcp/commit/455f81f1534614ff4bae26d7bd39ab87a1daf5bb))
+
+### What's Changed
+
+- Correct POSIX output spill permissions in README by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/90
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.30...v0.2.31
+
 ## 0.2.30 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->
