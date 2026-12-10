@@ -4,10 +4,9 @@ import {
   formatSize,
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
-import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isRecord, stringValue } from "./tools.ts";
 
 function unwrapJsonString(text: string): string {
@@ -75,34 +74,12 @@ export function summarizeMcpResult(result: unknown): string {
   return parts.length > 0 ? parts.join("\n\n") : JSON.stringify(result, null, 2);
 }
 
-async function createWindowsSpillDir(profile: string): Promise<string> {
-  if (!isAbsolute(profile)) {
-    throw new Error("Cannot locate the Windows user profile.");
-  }
-  // On Windows, the %USERPROFILE% NTFS ACL supplies per-user access isolation; Node lacks POSIX uid/mode.
-  const profilePath = resolve(profile);
-  if (
-    !(await lstat(profilePath)).isDirectory() ||
-    relative(profilePath, await realpath(profilePath)) !== ""
-  ) {
-    throw new Error("The Windows user profile was redirected.");
-  }
-  const dir = join(profilePath, "AppData", "Local", "pi-zai-mcp", "spills", randomUUID());
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (!(await lstat(dir)).isDirectory() || relative(dir, await realpath(dir)) !== "") {
-    throw new Error("The Windows spill directory was redirected.");
-  }
-  return dir;
-}
-
 export async function truncateForTool(
   text: string,
   {
     platform = process.platform,
-    windowsProfileDir = homedir,
   }: Readonly<{
     platform?: NodeJS.Platform;
-    windowsProfileDir?: () => string;
   }> = {},
 ): Promise<{ content: string; details: { truncated: boolean; file?: string } }> {
   const truncation = truncateHead(text, {
@@ -112,22 +89,13 @@ export async function truncateForTool(
   if (!truncation.truncated) {
     return { content: truncation.content, details: { truncated: false } };
   }
-  let dir: string;
   if (platform === "win32") {
-    try {
-      dir = await createWindowsSpillDir(windowsProfileDir());
-    } catch {
-      return {
-        content:
-          truncation.content +
-          "\n\n[Z.ai MCP output truncated. Full output was not saved because the Windows user-profile spill directory was unavailable or redirected.]",
-        details: { truncated: true },
-      };
-    }
-  } else {
-    dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
-    await chmod(dir, 0o700);
+    // Node on Windows does not enforce 0700/0600 modes on disk spills; return the bounded preview directly.
+    const notice = `\n\n[Z.ai MCP output truncated: ${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}). Full output is not saved to disk on Windows.]`;
+    return { content: truncation.content + notice, details: { truncated: true } };
   }
+  const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
+  await chmod(dir, 0o700);
   const file = join(dir, "output.txt");
   await writeFile(file, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
   const notice = `\n\n[Z.ai MCP output truncated: ${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}). Full output saved to: ${file}]`;

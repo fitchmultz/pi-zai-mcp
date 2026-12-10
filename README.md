@@ -41,7 +41,7 @@ See [GLM model setup](https://github.com/fitchmultz/pi-zai-mcp/blob/main/docs/gl
 
 Run `pi config` to enable or disable each tool. Keep `extensions/zai-mcp-status.ts` enabled for `/zai-mcp-status`.
 
-Pi shows progress and compact results. Use the shortcut shown on the result to expand it. Large results and failure messages stop at 50 KB or 2,000 lines, plus a notice pointing to the full text in a local spill file (`0700` temporary directory on POSIX, user-profile `AppData\Local\pi-zai-mcp\spills` directory on Windows). Remove saved files when you no longer need them.
+Pi shows progress and compact results. Use the shortcut shown on the result to expand it. Large results and failure messages stop at 50 KB or 2,000 lines, plus a notice pointing to the full text in a private `0700` temporary file on POSIX (on Windows, only the bounded preview is returned). Remove saved files when you no longer need them.
 
 ## Limits and cost
 

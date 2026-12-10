@@ -6,10 +6,8 @@ import {
   mkdir,
   readdir,
   readFile,
-  realpath,
   rm,
   stat,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -58,12 +56,8 @@ await test("vision preload uses a file URL and the vendor entry point uses a fil
   assert.ok(entry !== undefined && isAbsolute(entry));
 });
 
-await test("Windows spills stay in the user profile instead of shared TEMP", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-")));
-  const profile = join(root, "profile");
-  const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
-  const sharedTemp = join(root, "shared-temp");
-  await Promise.all([mkdir(sharedTemp), mkdir(profile)]);
+await test("Windows returns bounded preview without writing an unverified disk spill", async (t) => {
+  const sharedTemp = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
   const oldEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
   Object.assign(process.env, { TEMP: sharedTemp, TMP: sharedTemp, TMPDIR: sharedTemp });
   t.after(async () => {
@@ -74,46 +68,16 @@ await test("Windows spills stay in the user profile instead of shared TEMP", asy
         process.env[key] = value;
       }
     }
-    await rm(root, { recursive: true, force: true });
+    await rm(sharedTemp, { recursive: true, force: true });
   });
 
   const marker = "full-output-tail";
   const input = "long response\n".repeat(10_000) + marker;
-  const options = { platform: /** @type {const} */ ("win32"), windowsProfileDir: () => profile };
-  const saved = await truncateForTool(input, options);
-  assert.ok(saved.details.file !== undefined);
-  assert.equal(dirname(dirname(saved.details.file)), await realpath(privateRoot));
-  assert.equal(await readFile(saved.details.file, "utf8"), input);
-  assert.deepEqual(await readdir(sharedTemp), []);
-
-  await rm(privateRoot, { recursive: true });
-  await symlink(sharedTemp, privateRoot, "junction");
-  const withheld = await truncateForTool(input, options);
+  const withheld = await truncateForTool(input, { platform: "win32" });
   assert.deepEqual(withheld.details, { truncated: true });
-  assert.match(withheld.content, /Full output was not saved/u);
+  assert.match(withheld.content, /Full output is not saved to disk on Windows/u);
   assert.ok(!withheld.content.includes(marker));
-  for (const entry of await readdir(sharedTemp)) {
-    assert.deepEqual(await readdir(join(sharedTemp, entry)), []);
-  }
-});
-
-await test("Windows spills reject a junction at the profile root", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "zai-mcp-windows-profile-link-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const target = join(root, "shared");
-  const profile = join(root, "profile");
-  await mkdir(target);
-  await symlink(target, profile, "junction");
-
-  const marker = "full-output-tail";
-  const result = await truncateForTool("long response\n".repeat(10_000) + marker, {
-    platform: "win32",
-    windowsProfileDir: () => profile,
-  });
-  assert.deepEqual(result.details, { truncated: true });
-  assert.match(result.content, /Full output was not saved/u);
-  assert.ok(!result.content.includes(marker));
-  assert.deepEqual(await readdir(target), []);
+  assert.deepEqual(await readdir(sharedTemp), []);
 });
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
