@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { watch } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -23,6 +33,7 @@ import {
   InitializeRequestSchema,
   JSONRPCRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { truncateForTool } from "../src/output.ts";
 import { getActiveServers } from "../src/runtime-state.ts";
 import { createServers } from "../src/servers.ts";
 import { isRecord } from "../src/tools.ts";
@@ -32,6 +43,51 @@ await test("package manifest allows tested platforms and best-effort Windows ins
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(isRecord(manifest));
   assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+});
+
+await test("vision preload uses a file URL and the vendor entry point uses a filesystem path", () => {
+  const [vision] = createServers(["vision"]);
+  assert.ok(vision?.kind === "stdio" && vision.args !== undefined);
+  const [flag, preload, entry] = vision.args;
+  assert.ok(typeof preload === "string");
+  assert.equal(flag, "--import");
+  assert.equal(preload, new URL("../src/vision-fetch.mjs", import.meta.url).href);
+  assert.match(preload, /^file:\/\//u);
+  assert.ok(entry !== undefined && isAbsolute(entry));
+});
+
+await test("Windows spills secure the directory before writing and fail closed when ACL setup fails", async (t) => {
+  const marker = "full-output-tail";
+  const input = "long response\n".repeat(10_000) + marker;
+  /** @type {string | undefined} */
+  let protectedDir;
+  const saved = await truncateForTool(input, {
+    platform: "win32",
+    secureWindowsDir: async (dir) => {
+      protectedDir = dir;
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      assert.deepEqual(await readdir(dir), []);
+    },
+  });
+  assert.ok(protectedDir !== undefined);
+  assert.equal(saved.details.file, join(protectedDir, "output.txt"));
+  assert.equal(await readFile(saved.details.file, "utf8"), input);
+
+  /** @type {string | undefined} */
+  let rejectedDir;
+  const withheld = await truncateForTool(input, {
+    platform: "win32",
+    secureWindowsDir: async (dir) => {
+      rejectedDir = dir;
+      assert.deepEqual(await readdir(dir), []);
+      throw new Error("ACL setup failed");
+    },
+  });
+  assert.ok(rejectedDir !== undefined);
+  await assert.rejects(access(rejectedDir), { code: "ENOENT" });
+  assert.deepEqual(withheld.details, { truncated: true });
+  assert.match(withheld.content, /Full output was not saved/u);
+  assert.ok(!withheld.content.includes(marker));
 });
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
