@@ -4,7 +4,7 @@ import {
   formatSize,
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord, stringValue } from "./tools.ts";
@@ -95,7 +95,6 @@ export async function truncateForTool(
     return { content: truncation.content + notice, details: { truncated: true } };
   }
   const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
-  await chmod(dir, 0o700);
   const file = join(dir, "output.txt");
   await writeFile(file, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
   const notice = `\n\n[Z.ai MCP output truncated: ${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}). Full output saved to: ${file}]`;
