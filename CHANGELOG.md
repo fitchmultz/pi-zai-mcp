@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- npm no longer blocks installation on unlisted operating systems.
+
 ## 0.2.29 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->

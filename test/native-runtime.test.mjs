@@ -6,8 +6,10 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -38,11 +40,11 @@ import { getActiveServers } from "../src/runtime-state.ts";
 import { createServers } from "../src/servers.ts";
 import { isRecord } from "../src/tools.ts";
 
-await test("package manifest allows tested platforms and best-effort Windows installs", async () => {
+await test("package manifest does not restrict installation by OS", async () => {
   /** @type {unknown} */
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(isRecord(manifest));
-  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+  assert.equal(manifest.os, undefined);
 });
 
 await test("vision preload uses a file URL and the vendor entry point uses a filesystem path", () => {
@@ -56,12 +58,12 @@ await test("vision preload uses a file URL and the vendor entry point uses a fil
   assert.ok(entry !== undefined && isAbsolute(entry));
 });
 
-await test("Windows spills use the verified profile path, never shared TEMP", async (t) => {
+await test("Windows spills stay in the user profile instead of shared TEMP", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
   const profile = join(root, "profile");
   const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
   const sharedTemp = join(root, "shared-temp");
-  await mkdir(sharedTemp);
+  await Promise.all([mkdir(sharedTemp), mkdir(profile)]);
   const oldEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
   Object.assign(process.env, { TEMP: sharedTemp, TMP: sharedTemp, TMPDIR: sharedTemp });
   t.after(async () => {
@@ -77,38 +79,22 @@ await test("Windows spills use the verified profile path, never shared TEMP", as
 
   const marker = "full-output-tail";
   const input = "long response\n".repeat(10_000) + marker;
-  let deniedChecks = 0;
-  const withheld = await truncateForTool(input, {
-    platform: "win32",
-    windowsProfileDir: () => profile,
-    prepareWindowsDir: async (candidateProfile, dir) => {
-      assert.equal(candidateProfile, profile);
-      assert.equal(dirname(dir), privateRoot);
-      await assert.rejects(access(dir), { code: "ENOENT" });
-      deniedChecks += 1;
-      throw new Error("Parent DACL grants FILE_DELETE_CHILD to an untrusted principal.");
-    },
-  });
-  assert.equal(deniedChecks, 1);
+  const options = { platform: /** @type {const} */ ("win32"), windowsProfileDir: () => profile };
+  const saved = await truncateForTool(input, options);
+  assert.ok(saved.details.file !== undefined);
+  assert.equal(dirname(dirname(saved.details.file)), await realpath(privateRoot));
+  assert.equal(await readFile(saved.details.file, "utf8"), input);
+  assert.deepEqual(await readdir(sharedTemp), []);
+
+  await rm(privateRoot, { recursive: true });
+  await symlink(sharedTemp, privateRoot, "junction");
+  const withheld = await truncateForTool(input, options);
   assert.deepEqual(withheld.details, { truncated: true });
   assert.match(withheld.content, /Full output was not saved/u);
   assert.ok(!withheld.content.includes(marker));
-  await assert.rejects(access(privateRoot), { code: "ENOENT" });
-
-  const saved = await truncateForTool(input, {
-    platform: "win32",
-    windowsProfileDir: () => profile,
-    prepareWindowsDir: async (candidateProfile, dir) => {
-      assert.equal(candidateProfile, profile);
-      assert.equal(dirname(dir), privateRoot);
-      await mkdir(dir, { recursive: true });
-      assert.deepEqual(await readdir(dir), []);
-    },
-  });
-  assert.ok(saved.details.file !== undefined);
-  assert.equal(dirname(dirname(saved.details.file)), privateRoot);
-  assert.equal(await readFile(saved.details.file, "utf8"), input);
-  assert.deepEqual(await readdir(sharedTemp), []);
+  for (const entry of await readdir(sharedTemp)) {
+    assert.deepEqual(await readdir(join(sharedTemp, entry)), []);
+  }
 });
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
