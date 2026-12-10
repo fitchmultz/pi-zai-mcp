@@ -56,38 +56,59 @@ await test("vision preload uses a file URL and the vendor entry point uses a fil
   assert.ok(entry !== undefined && isAbsolute(entry));
 });
 
-await test("Windows spills secure the directory before writing and fail closed when ACL setup fails", async (t) => {
+await test("Windows spills use the verified profile path, never shared TEMP", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
+  const profile = join(root, "profile");
+  const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
+  const sharedTemp = join(root, "shared-temp");
+  await mkdir(sharedTemp);
+  const oldEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+  Object.assign(process.env, { TEMP: sharedTemp, TMP: sharedTemp, TMPDIR: sharedTemp });
+  t.after(async () => {
+    for (const [key, value] of Object.entries(oldEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
   const marker = "full-output-tail";
   const input = "long response\n".repeat(10_000) + marker;
-  /** @type {string | undefined} */
-  let protectedDir;
-  const saved = await truncateForTool(input, {
-    platform: "win32",
-    secureWindowsDir: async (dir) => {
-      protectedDir = dir;
-      t.after(() => rm(dir, { recursive: true, force: true }));
-      assert.deepEqual(await readdir(dir), []);
-    },
-  });
-  assert.ok(protectedDir !== undefined);
-  assert.equal(saved.details.file, join(protectedDir, "output.txt"));
-  assert.equal(await readFile(saved.details.file, "utf8"), input);
-
-  /** @type {string | undefined} */
-  let rejectedDir;
+  let deniedChecks = 0;
   const withheld = await truncateForTool(input, {
     platform: "win32",
-    secureWindowsDir: async (dir) => {
-      rejectedDir = dir;
-      assert.deepEqual(await readdir(dir), []);
-      throw new Error("ACL setup failed");
+    windowsProfileDir: () => profile,
+    prepareWindowsDir: async (candidateProfile, dir) => {
+      assert.equal(candidateProfile, profile);
+      assert.equal(dirname(dir), privateRoot);
+      await assert.rejects(access(dir), { code: "ENOENT" });
+      deniedChecks += 1;
+      throw new Error("Parent DACL grants FILE_DELETE_CHILD to an untrusted principal.");
     },
   });
-  assert.ok(rejectedDir !== undefined);
-  await assert.rejects(access(rejectedDir), { code: "ENOENT" });
+  assert.equal(deniedChecks, 1);
   assert.deepEqual(withheld.details, { truncated: true });
   assert.match(withheld.content, /Full output was not saved/u);
   assert.ok(!withheld.content.includes(marker));
+  await assert.rejects(access(privateRoot), { code: "ENOENT" });
+
+  const saved = await truncateForTool(input, {
+    platform: "win32",
+    windowsProfileDir: () => profile,
+    prepareWindowsDir: async (candidateProfile, dir) => {
+      assert.equal(candidateProfile, profile);
+      assert.equal(dirname(dir), privateRoot);
+      await mkdir(dir, { recursive: true });
+      assert.deepEqual(await readdir(dir), []);
+    },
+  });
+  assert.ok(saved.details.file !== undefined);
+  assert.equal(dirname(dirname(saved.details.file)), privateRoot);
+  assert.equal(await readFile(saved.details.file, "utf8"), input);
+  assert.deepEqual(await readdir(sharedTemp), []);
 });
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
