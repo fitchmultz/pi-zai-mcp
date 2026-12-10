@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { watch } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -23,9 +33,83 @@ import {
   InitializeRequestSchema,
   JSONRPCRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { truncateForTool } from "../src/output.ts";
 import { getActiveServers } from "../src/runtime-state.ts";
 import { createServers } from "../src/servers.ts";
 import { isRecord } from "../src/tools.ts";
+
+await test("package manifest allows tested platforms and best-effort Windows installs", async () => {
+  /** @type {unknown} */
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(isRecord(manifest));
+  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+});
+
+await test("vision preload uses a file URL and the vendor entry point uses a filesystem path", () => {
+  const [vision] = createServers(["vision"]);
+  assert.ok(vision?.kind === "stdio" && vision.args !== undefined);
+  const [flag, preload, entry] = vision.args;
+  assert.ok(typeof preload === "string");
+  assert.equal(flag, "--import");
+  assert.equal(preload, new URL("../src/vision-fetch.mjs", import.meta.url).href);
+  assert.match(preload, /^file:\/\//u);
+  assert.ok(entry !== undefined && isAbsolute(entry));
+});
+
+await test("Windows spills use the verified profile path, never shared TEMP", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
+  const profile = join(root, "profile");
+  const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
+  const sharedTemp = join(root, "shared-temp");
+  await mkdir(sharedTemp);
+  const oldEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+  Object.assign(process.env, { TEMP: sharedTemp, TMP: sharedTemp, TMPDIR: sharedTemp });
+  t.after(async () => {
+    for (const [key, value] of Object.entries(oldEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const marker = "full-output-tail";
+  const input = "long response\n".repeat(10_000) + marker;
+  let deniedChecks = 0;
+  const withheld = await truncateForTool(input, {
+    platform: "win32",
+    windowsProfileDir: () => profile,
+    prepareWindowsDir: async (candidateProfile, dir) => {
+      assert.equal(candidateProfile, profile);
+      assert.equal(dirname(dir), privateRoot);
+      await assert.rejects(access(dir), { code: "ENOENT" });
+      deniedChecks += 1;
+      throw new Error("Parent DACL grants FILE_DELETE_CHILD to an untrusted principal.");
+    },
+  });
+  assert.equal(deniedChecks, 1);
+  assert.deepEqual(withheld.details, { truncated: true });
+  assert.match(withheld.content, /Full output was not saved/u);
+  assert.ok(!withheld.content.includes(marker));
+  await assert.rejects(access(privateRoot), { code: "ENOENT" });
+
+  const saved = await truncateForTool(input, {
+    platform: "win32",
+    windowsProfileDir: () => profile,
+    prepareWindowsDir: async (candidateProfile, dir) => {
+      assert.equal(candidateProfile, profile);
+      assert.equal(dirname(dir), privateRoot);
+      await mkdir(dir, { recursive: true });
+      assert.deepEqual(await readdir(dir), []);
+    },
+  });
+  assert.ok(saved.details.file !== undefined);
+  assert.equal(dirname(dirname(saved.details.file)), privateRoot);
+  assert.equal(await readFile(saved.details.file, "utf8"), input);
+  assert.deepEqual(await readdir(sharedTemp), []);
+});
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
 /** @typedef {import("node:test").TestContext} TestContext */
@@ -607,8 +691,11 @@ async function verifyFailureOutput(session) {
       (await readFile(file, "utf8")).endsWith(scenario.full),
       "private saved failure preserves every original body byte",
     );
-    assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
-    assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+    // Windows does not expose POSIX permission bits.
+    if (process.platform !== "win32") {
+      assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
+      assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+    }
     await rm(dirname(file), { recursive: true, force: true });
   }
 }
@@ -986,8 +1073,10 @@ await test(
       await t.test("closed and expired MCP sessions recover only on the next explicit call", () =>
         verifyConnectionRecovery(session, notifications, http),
       );
-      await t.test("native large output is private even under shared temp and umask 022", () =>
-        verifyPrivateOutput(session),
+      await t.test(
+        "native large output is private even under shared temp and umask 022",
+        { skip: process.platform === "win32" },
+        () => verifyPrivateOutput(session),
       );
       await t.test(
         "large MCP and SDK failures stay bounded and private; small errors retain identity",

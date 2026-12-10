@@ -6,6 +6,8 @@ pi-zai-mcp gives Pi four Z.AI tools: web search, page reader, public repository 
 
 ## Install and start
 
+Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
+
 Use [Pi](https://pi.dev) and Node.js; see the [compatibility requirements](https://github.com/fitchmultz/pi-zai-mcp/blob/main/docs/development.md#host-compatibility). You also need a Z.AI API key with a compatible GLM Coding Plan.
 
 ```bash

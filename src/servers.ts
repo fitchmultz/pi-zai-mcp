@@ -3,7 +3,6 @@ import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/cl
 import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const VISION_MCP_PACKAGE = "@z_ai/mcp-server";
 const VISION_MCP_BIN = "zai-mcp-server";
@@ -142,7 +141,7 @@ function resolveVisionServerCommand(): { command: string; args: string[] } {
     command: process.execPath,
     args: [
       "--import",
-      fileURLToPath(new URL("./vision-fetch.mjs", import.meta.url)),
+      new URL("./vision-fetch.mjs", import.meta.url).href,
       resolve(packageRoot, binPath),
     ],
   };
