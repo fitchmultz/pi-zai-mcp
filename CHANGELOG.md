@@ -4,7 +4,21 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.29 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+
 - Install on Windows with best-effort support.
+
+<!-- npm-release:unreleased:end -->
+
+- Allow installation on Windows (#88) ([83052fa](https://github.com/fitchmultz/pi-zai-mcp/commit/83052faab788b01c3ac6f8b4af686daf5d596a1e))
+
+### What's Changed
+
+- Allow installation on Windows by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/88
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.28...v0.2.29
 
 ## 0.2.28 - 2026-12-09
 
