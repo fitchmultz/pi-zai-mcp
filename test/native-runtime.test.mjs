@@ -59,7 +59,7 @@ await test("vision preload uses a file URL and the vendor entry point uses a fil
 });
 
 await test("Windows spills stay in the user profile instead of shared TEMP", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "zai-mcp-windows-spill-test-")));
   const profile = join(root, "profile");
   const privateRoot = join(profile, "AppData", "Local", "pi-zai-mcp", "spills");
   const sharedTemp = join(root, "shared-temp");
@@ -95,6 +95,25 @@ await test("Windows spills stay in the user profile instead of shared TEMP", asy
   for (const entry of await readdir(sharedTemp)) {
     assert.deepEqual(await readdir(join(sharedTemp, entry)), []);
   }
+});
+
+await test("Windows spills reject a junction at the profile root", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "zai-mcp-windows-profile-link-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = join(root, "shared");
+  const profile = join(root, "profile");
+  await mkdir(target);
+  await symlink(target, profile, "junction");
+
+  const marker = "full-output-tail";
+  const result = await truncateForTool("long response\n".repeat(10_000) + marker, {
+    platform: "win32",
+    windowsProfileDir: () => profile,
+  });
+  assert.deepEqual(result.details, { truncated: true });
+  assert.match(result.content, /Full output was not saved/u);
+  assert.ok(!result.content.includes(marker));
+  assert.deepEqual(await readdir(target), []);
 });
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */

@@ -7,7 +7,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { isRecord, stringValue } from "./tools.ts";
 
 function unwrapJsonString(text: string): string {
@@ -75,6 +75,26 @@ export function summarizeMcpResult(result: unknown): string {
   return parts.length > 0 ? parts.join("\n\n") : JSON.stringify(result, null, 2);
 }
 
+async function createWindowsSpillDir(profile: string): Promise<string> {
+  if (!isAbsolute(profile)) {
+    throw new Error("Cannot locate the Windows user profile.");
+  }
+  // On Windows, the %USERPROFILE% NTFS ACL supplies per-user access isolation; Node lacks POSIX uid/mode.
+  const profilePath = resolve(profile);
+  if (
+    !(await lstat(profilePath)).isDirectory() ||
+    relative(profilePath, await realpath(profilePath)) !== ""
+  ) {
+    throw new Error("The Windows user profile was redirected.");
+  }
+  const dir = join(profilePath, "AppData", "Local", "pi-zai-mcp", "spills", randomUUID());
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!(await lstat(dir)).isDirectory() || relative(dir, await realpath(dir)) !== "") {
+    throw new Error("The Windows spill directory was redirected.");
+  }
+  return dir;
+}
+
 export async function truncateForTool(
   text: string,
   {
@@ -95,16 +115,7 @@ export async function truncateForTool(
   let dir: string;
   if (platform === "win32") {
     try {
-      const profile = windowsProfileDir();
-      if (!isAbsolute(profile)) {
-        throw new Error("Cannot locate the Windows user profile.");
-      }
-      // On Windows, the %USERPROFILE% NTFS ACL supplies per-user access isolation; Node lacks POSIX uid/mode.
-      dir = join(await realpath(profile), "AppData", "Local", "pi-zai-mcp", "spills", randomUUID());
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      if (!(await lstat(dir)).isDirectory() || relative(dir, await realpath(dir)) !== "") {
-        throw new Error("The Windows spill directory was redirected.");
-      }
+      dir = await createWindowsSpillDir(windowsProfileDir());
     } catch {
       return {
         content:
