@@ -468,6 +468,21 @@ async function verifySearch(session, notifications, fixture) {
 async function verifyPrivateOutput(session) {
   const search = session.extensionRunner.getToolDefinition("z_ai_search");
   assert.ok(search !== undefined);
+  if (process.platform === "win32") {
+    const large = await search.execute(
+      "search-large",
+      { query: "large-output" },
+      undefined,
+      undefined,
+      session.extensionRunner.createToolContext("fixture-call", undefined),
+    );
+    assert.ok(isRecord(large.structuredContent));
+    assert.strictEqual(large.structuredContent.truncated, true);
+    assert.strictEqual(large.structuredContent.file, undefined);
+    assert.match(textContent(large), /Full output is not saved to disk on Windows/u);
+    assert.doesNotMatch(textContent(large), /Full output saved to:/u);
+    return;
+  }
   const sharedTemp = await mkdtemp("/tmp/zai-mcp-shared-");
   await chmod(sharedTemp, 0o777);
   const previousTemp = process.env.TMPDIR;
@@ -483,32 +498,22 @@ async function verifyPrivateOutput(session) {
     );
     assert.ok(isRecord(large.structuredContent));
     assert.strictEqual(large.structuredContent.truncated, true);
-    if (process.platform === "win32") {
-      assert.strictEqual(large.structuredContent.file, undefined);
-      assert.match(textContent(large), /Full output is not saved to disk on Windows/u);
-      assert.doesNotMatch(textContent(large), /Full output saved to:/u);
-    } else {
-      const file = large.structuredContent.file;
-      assert.ok(typeof file === "string");
-      const fullOutput = "private search result" + "\n\nprivate search result".repeat(159_999);
-      assert.strictEqual(
-        await readFile(file, "utf8"),
-        fullOutput,
-        "all 160000 wire blocks remain retrievable in original order",
-      );
-      assert.match(textContent(large), /Full output saved to:/);
-      assert.strictEqual((await stat(sharedTemp)).mode & 0o777, 0o777);
-      assert.strictEqual(
-        (await stat(dirname(file))).mode & 0o777,
-        0o700,
-        "saved output directory must be private",
-      );
-      assert.strictEqual(
-        (await stat(file)).mode & 0o777,
-        0o600,
-        "saved output file must be private",
-      );
-    }
+    const file = large.structuredContent.file;
+    assert.ok(typeof file === "string");
+    const fullOutput = "private search result" + "\n\nprivate search result".repeat(159_999);
+    assert.strictEqual(
+      await readFile(file, "utf8"),
+      fullOutput,
+      "all 160000 wire blocks remain retrievable in original order",
+    );
+    assert.match(textContent(large), /Full output saved to:/);
+    assert.strictEqual((await stat(sharedTemp)).mode & 0o777, 0o777);
+    assert.strictEqual(
+      (await stat(dirname(file))).mode & 0o777,
+      0o700,
+      "saved output directory must be private",
+    );
+    assert.strictEqual((await stat(file)).mode & 0o777, 0o600, "saved output file must be private");
   } finally {
     process.umask(previousUmask);
     if (previousTemp === undefined) {
