@@ -328,6 +328,16 @@ try {
     key: "stored-key",
     platform: "ZAI",
   });
+  process.env.Z_AI_API_KEY = " \t ";
+  assert.deepStrictEqual(await testHelpers.getServiceAuth(registry), {
+    key: "stored-key",
+    platform: "ZAI",
+  });
+  process.env.ZAI_API_KEY = " \tbEaReR\tdummy-fallback-key ";
+  assert.deepStrictEqual(await testHelpers.getServiceAuth(registry), {
+    key: "dummy-fallback-key",
+    platform: "ZAI",
+  });
   process.env.Z_AI_API_KEY = "env-key";
   assert.deepStrictEqual(await testHelpers.getServiceAuth(registry), {
     key: "env-key",

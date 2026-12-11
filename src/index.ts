@@ -16,7 +16,7 @@ import {
   warnOnceIfMissingApiKey,
 } from "./runtime-state.ts";
 import { ALL_SERVER_IDS, createServers, type ManagedServer, type ServerId } from "./servers.ts";
-import { getServiceAuth, hasApiKeySource } from "./auth.ts";
+import { CredentialFormatError, getServiceAuth, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 
@@ -47,13 +47,13 @@ async function executeCuratedTool({
     try {
       const result = await callMcpTool(
         { server: owner, toolName, args: cleanArgs(args), registry, signal },
-        update,
+        (progress) => update(owner.redact?.(progress) ?? progress),
       );
       const text = summarizeMcpResult(result);
       if (isRecord(result) && result.isError === true) {
         throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
       }
-      const truncated = await truncateForTool(text);
+      const truncated = await truncateForTool(owner.redact?.(text) ?? text);
       owner.lastError = undefined;
       return {
         content: [{ type: "text", text: truncated.content }],
@@ -66,7 +66,10 @@ async function executeCuratedTool({
         details: { server: owner.id, tool: toolName, truncated: truncated.details },
       };
     } catch (error) {
-      const bounded = await boundError(error);
+      const bounded = await boundError(
+        error,
+        error instanceof CredentialFormatError ? undefined : owner.redact,
+      );
       owner.lastError = bounded.message;
       throw bounded;
     }

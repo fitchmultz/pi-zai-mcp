@@ -9,6 +9,79 @@ const ENV_KEYS = [
   ["ZAI_CODING_CN_API_KEY", "ZHIPU"],
 ] as const;
 
+const BEARER_PREFIX = /^bearer[\t ]+/i;
+const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/u;
+
+function credentialParts(raw: string) {
+  const trimmed = raw.trim();
+  const bare = trimmed.replace(BEARER_PREFIX, "");
+  return { trimmed, bare, key: bare.trim() };
+}
+
+export class CredentialFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CredentialFormatError";
+  }
+}
+
+function normalizeCredential(raw: string, source: string): string | undefined {
+  const { trimmed, bare, key } = credentialParts(raw);
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  if (bare !== key || /^bearer$/i.test(key) || !BEARER_TOKEN.test(key)) {
+    throw new CredentialFormatError(
+      `Invalid Z.AI API key format in ${source}; check credential for whitespace or control characters.`,
+    );
+  }
+  return key;
+}
+
+export function createCredentialRedactor(): Readonly<{
+  remember: (raw: string) => void;
+  redact: (text: string) => string;
+}> {
+  const secrets = new Set<string>();
+  let pattern: RegExp | undefined;
+  const remember = (raw: string) => {
+    const { trimmed, key } = credentialParts(raw);
+    if (trimmed.length === 0) {
+      return;
+    }
+    for (const value of [raw, trimmed, key]) {
+      if (value.length > 0) {
+        secrets.add(value);
+        // Error bodies and structured results can contain JSON-escaped credentials.
+        secrets.add(JSON.stringify(value).slice(1, -1));
+      }
+    }
+    pattern = undefined;
+  };
+  for (const [name] of ENV_KEYS) {
+    const raw = process.env[name];
+    if (raw !== undefined) {
+      remember(raw);
+    }
+  }
+  return {
+    remember,
+    redact: (text) => {
+      if (secrets.size === 0) {
+        return text;
+      }
+      pattern ??= new RegExp(
+        [...secrets]
+          .sort((a, b) => b.length - a.length)
+          .map((value) => RegExp.escape(value))
+          .join("|"),
+        "gu",
+      );
+      return text.replace(pattern, "[redacted]");
+    },
+  };
+}
+
 function platformForUrl(value: string): ZaiPlatform | undefined {
   try {
     const host = new URL(value).hostname.toLowerCase();
@@ -38,34 +111,41 @@ function zaiProviderCandidates(registry: Registry): ReadonlyMap<string, ZaiPlatf
   return candidates;
 }
 
-function serviceAuth(): ServiceAuth | undefined {
-  for (const [name, platform] of ENV_KEYS) {
-    const key = process.env[name];
-    if (key !== undefined && key.length > 0) {
-      return { key, platform };
-    }
-  }
-  return undefined;
-}
-
 export function hasApiKeySource(registry: Registry): boolean {
   return (
-    serviceAuth() !== undefined ||
+    ENV_KEYS.some(([name]) => (process.env[name]?.trim().length ?? 0) > 0) ||
     [...zaiProviderCandidates(registry).keys()].some(
       (id) => registry.getProviderAuthStatus(id).configured,
     )
   );
 }
 
-export async function getServiceAuth(registry: Registry): Promise<ServiceAuth | undefined> {
-  const explicit = serviceAuth();
-  if (explicit !== undefined) {
-    return explicit;
+export async function getServiceAuth(
+  registry: Registry,
+  remember?: (raw: string) => void,
+): Promise<ServiceAuth | undefined> {
+  for (const [name, platform] of ENV_KEYS) {
+    const raw = process.env[name];
+    const key = raw === undefined ? undefined : normalizeCredential(raw, name);
+    if (key !== undefined) {
+      return { key, platform };
+    }
   }
   // Native auth owns templates, commands and refresh; the first key wins.
   for (const [id, platform] of zaiProviderCandidates(registry)) {
-    const key = (await registry.getProviderAuth(id))?.auth.apiKey;
-    if (key !== undefined && key.length > 0) {
+    let raw: string | undefined;
+    try {
+      raw = (await registry.getProviderAuth(id))?.auth.apiKey;
+    } catch {
+      // The resolver may fail before we know the credential it would have returned.
+      throw new Error("Failed to resolve the Z.AI API key from Pi provider authentication.");
+    }
+    if (raw === undefined) {
+      continue;
+    }
+    remember?.(raw);
+    const key = normalizeCredential(raw, "Pi provider authentication");
+    if (key !== undefined) {
       return { key, platform };
     }
   }

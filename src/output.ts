@@ -4,7 +4,7 @@ import {
   formatSize,
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord, stringValue } from "./tools.ts";
@@ -89,21 +89,52 @@ export async function truncateForTool(
   if (!truncation.truncated) {
     return { content: truncation.content, details: { truncated: false } };
   }
+  const needsBytePreview =
+    truncation.firstLineExceedsLimit || (truncation.content.length === 0 && text.length > 0);
+  const preview = needsBytePreview
+    ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+        Buffer.from(text).subarray(0, DEFAULT_MAX_BYTES),
+        { stream: true },
+      )
+    : truncation.content;
+  const counts = needsBytePreview
+    ? `byte preview (${formatSize(Buffer.byteLength(preview))} of ${formatSize(truncation.totalBytes)})`
+    : `${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)})`;
+  const notice = `\n\n[Z.ai MCP output truncated: ${counts}.`;
   if (platform === "win32") {
     // Node on Windows does not enforce 0700/0600 modes on disk spills; return the bounded preview directly.
-    const notice = `\n\n[Z.ai MCP output truncated: ${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}). Full output is not saved to disk on Windows.]`;
-    return { content: truncation.content + notice, details: { truncated: true } };
+    return {
+      content: `${preview}${notice} Full output is not saved to disk on Windows.]`,
+      details: { truncated: true },
+    };
   }
   const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
-  await chmod(dir, 0o700);
   const file = join(dir, "output.txt");
-  await writeFile(file, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-  const notice = `\n\n[Z.ai MCP output truncated: ${truncation.outputLines} of ${truncation.totalLines} lines (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}). Full output saved to: ${file}]`;
-  return { content: truncation.content + notice, details: { truncated: true, file } };
+  try {
+    await chmod(dir, 0o700);
+    const handle = await open(file, "wx", 0o600);
+    try {
+      await handle.chmod(0o600);
+      await handle.writeFile(text, "utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    content: `${preview}${notice} Full output saved to: ${file}]`,
+    details: { truncated: true, file },
+  };
 }
 
-export async function boundError(error: unknown): Promise<Error> {
+export async function boundError(
+  error: unknown,
+  redact?: (text: string) => string,
+): Promise<Error> {
   const text = error instanceof Error ? error.message : stringValue(error);
-  const bounded = await truncateForTool(text);
-  return error instanceof Error && !bounded.details.truncated ? error : new Error(bounded.content);
+  const bounded = await truncateForTool(redact?.(text) ?? text);
+  // Do not expose SDK stacks, causes, or arbitrary error data alongside the sanitized message.
+  return new Error(bounded.content);
 }

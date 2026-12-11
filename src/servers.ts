@@ -67,6 +67,7 @@ export type ManagedServer = ServerConfig & {
   disconnectPromise?: Promise<void> | undefined;
   callQueue?: Promise<void> | undefined;
   lastError?: string | undefined;
+  redact?: (text: string) => string;
   closed?: boolean;
   controller?: AbortController;
   closePromise?: Promise<void>;
