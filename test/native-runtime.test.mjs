@@ -738,6 +738,7 @@ async function verifyCredentialRejection(session, notifications, http) {
       ["Bearer Bearer synthetic-repeated-scheme", "synthetic-repeated-scheme"],
       ["dummy\nsecret"],
       ["Bearer \nsynthetic-invalid-separator", "synthetic-invalid-separator"],
+      ["Bearer \nkey"],
       ["synthetic-not-a-token:1"],
     ]) {
       assert.ok(raw !== undefined);

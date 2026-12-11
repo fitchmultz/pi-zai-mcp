@@ -16,7 +16,7 @@ import {
   warnOnceIfMissingApiKey,
 } from "./runtime-state.ts";
 import { ALL_SERVER_IDS, createServers, type ManagedServer, type ServerId } from "./servers.ts";
-import { getServiceAuth, hasApiKeySource } from "./auth.ts";
+import { CredentialFormatError, getServiceAuth, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 
@@ -66,7 +66,10 @@ async function executeCuratedTool({
         details: { server: owner.id, tool: toolName, truncated: truncated.details },
       };
     } catch (error) {
-      const bounded = await boundError(error, owner.redact);
+      const bounded = await boundError(
+        error,
+        error instanceof CredentialFormatError ? undefined : owner.redact,
+      );
       owner.lastError = bounded.message;
       throw bounded;
     }

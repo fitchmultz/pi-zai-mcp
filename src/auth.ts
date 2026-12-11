@@ -18,13 +18,20 @@ function credentialParts(raw: string) {
   return { trimmed, bare, key: bare.trim() };
 }
 
+export class CredentialFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CredentialFormatError";
+  }
+}
+
 function normalizeCredential(raw: string, source: string): string | undefined {
   const { trimmed, bare, key } = credentialParts(raw);
   if (trimmed.length === 0) {
     return undefined;
   }
   if (bare !== key || /^bearer$/i.test(key) || !BEARER_TOKEN.test(key)) {
-    throw new Error(
+    throw new CredentialFormatError(
       `Invalid Z.AI API key format in ${source}; check credential for whitespace or control characters.`,
     );
   }
@@ -66,7 +73,7 @@ export function createCredentialRedactor(): Readonly<{
       pattern ??= new RegExp(
         [...secrets]
           .sort((a, b) => b.length - a.length)
-          .map((value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+          .map((value) => RegExp.escape(value))
           .join("|"),
         "gu",
       );
