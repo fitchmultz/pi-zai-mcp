@@ -1,7 +1,7 @@
 import type { Registry } from "./register-tool.ts";
 import type { ZaiPlatform } from "./servers.ts";
 
-export type ServiceAuth = Readonly<{ key: string; platform: ZaiPlatform }>;
+type ServiceAuth = Readonly<{ key: string; platform: ZaiPlatform }>;
 
 const ENV_KEYS = [
   ["Z_AI_API_KEY", "ZAI"],
