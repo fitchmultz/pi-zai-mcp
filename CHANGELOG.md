@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.34 - 2026-12-11
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: upgrade dev dependencies to latest and unexport internal ServiceAuth type (#95) ([9658fe6](https://github.com/fitchmultz/pi-zai-mcp/commit/9658fe68772d2100a81a7b67f00f4a4e4c6b9a10))
+
+### What's Changed
+
+- chore: upgrade dev dependencies to latest by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/95
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.33...v0.2.34
+
 ## 0.2.33 - 2026-12-11
 
 <!-- npm-release:unreleased:start -->
