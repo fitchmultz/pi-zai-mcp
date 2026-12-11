@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.33 - 2026-12-11
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: upgrade Pi devDependencies to 1.9.1 (PEA-244) (#93) ([5e04cd9](https://github.com/fitchmultz/pi-zai-mcp/commit/5e04cd9ac2e9aa22421c8c9a9dcb0795c6585280))
+
+### What's Changed
+
+- chore: upgrade Pi devDependencies to 1.9.1 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/93
+- fix: normalize and redact Z.AI credentials, preserve Windows single-line previews, and enforce 0600 spill permissions by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/94
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.32...v0.2.33
+
 ## 0.2.32 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->
