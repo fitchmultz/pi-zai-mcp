@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   access,
   chmod,
@@ -22,6 +23,7 @@ import {
   createAgentSession,
   createAgentSessionFromServices,
   createAgentSessionServices,
+  DEFAULT_MAX_BYTES,
   DefaultResourceLoader,
   ModelRuntime,
   SessionManager,
@@ -79,6 +81,78 @@ await test("Windows returns bounded preview without writing an unverified disk s
   assert.ok(!withheld.content.includes(marker));
   assert.deepEqual(await readdir(sharedTemp), []);
 });
+
+await test("oversized single lines preserve a UTF-8 byte preview and private POSIX spill", async () => {
+  const inputs = ["x".repeat(65_000), `é${"🦊".repeat(17_000)}`];
+  for (const input of inputs) {
+    const win = await truncateForTool(input, { platform: "win32" });
+    const preview = win.content.split("\n\n")[0];
+    assert.ok(preview !== undefined && input.startsWith(preview));
+    assert.ok(Buffer.byteLength(preview) <= DEFAULT_MAX_BYTES);
+    assert.ok(Buffer.byteLength(preview) >= DEFAULT_MAX_BYTES - 3);
+    assert.match(win.content, /byte preview.*Full output is not saved to disk on Windows/u);
+    assert.deepEqual(win.details, { truncated: true });
+
+    if (process.platform === "win32") {
+      continue;
+    }
+    for (const mask of [0o000, 0o022, 0o077, 0o777]) {
+      const previousMask = process.umask(mask);
+      try {
+        const posix = await truncateForTool(input);
+        const file = posix.details.file;
+        assert.ok(file !== undefined);
+        try {
+          assert.ok(posix.content.startsWith(`${preview}\n\n`));
+          assert.match(posix.content, /byte preview.*Full output saved to:/u);
+          assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
+          assert.equal((await stat(file)).mode & 0o777, 0o600);
+          assert.equal(await readFile(file, "utf8"), input);
+        } finally {
+          await rm(dirname(file), { recursive: true, force: true });
+        }
+      } finally {
+        process.umask(previousMask);
+      }
+    }
+  }
+});
+
+const SEARCH_KEY = "synthetic-fixture-search.token+1";
+const RAW_SEARCH_KEY = ` \tbEaReR\t${SEARCH_KEY} \t`;
+const FALLBACK_KEY = "synthetic-fixture-fallback";
+const RAW_FALLBACK_KEY = ` Bearer\t${FALLBACK_KEY} `;
+const CREDENTIAL_ECHO = `${RAW_SEARCH_KEY} / ${SEARCH_KEY} / ${JSON.stringify(RAW_SEARCH_KEY)} / ${RAW_FALLBACK_KEY} / ${FALLBACK_KEY}`;
+
+/** @param {unknown} query */
+function searchFixtureResult(query) {
+  if (query === "large-output") {
+    return {
+      content: Array.from({ length: 160_000 }, () => ({
+        type: "text",
+        text: "private search result",
+      })),
+    };
+  }
+  switch (query) {
+    case "fixture-error":
+      return { isError: true, content: [{ type: "text", text: "Owned service failure" }] };
+    case "large-error":
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: `${CREDENTIAL_ECHO}${"private MCP error".repeat(6000)}${CREDENTIAL_ECHO}`,
+          },
+        ],
+      };
+    case "credential-echo":
+      return { content: [{ type: "text", text: CREDENTIAL_ECHO }] };
+    default:
+      return { content: [{ type: "text", text: "Local search result" }] };
+  }
+}
 
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} Fixture */
 /** @typedef {import("node:test").TestContext} TestContext */
@@ -177,6 +251,10 @@ async function searchFixture(t) {
     let result;
     if (message.method === "initialize") {
       initializations++;
+      if (req.headers.authorization === "Bearer synthetic-init-rejection") {
+        res.writeHead(401).end(`fixture rejected ${req.headers.authorization}`);
+        return;
+      }
       const initialize = InitializeRequestSchema.parse(message);
       result = {
         protocolVersion: initialize.params.protocolVersion,
@@ -199,23 +277,14 @@ async function searchFixture(t) {
       if (query === "http-error" || query === "large-http-error") {
         res
           .writeHead(500)
-          .end(query === "http-error" ? "Owned HTTP failure" : "private HTTP error".repeat(6000));
+          .end(
+            query === "http-error"
+              ? `Owned HTTP failure: ${CREDENTIAL_ECHO}`
+              : `${CREDENTIAL_ECHO}${"private HTTP error".repeat(6000)}${CREDENTIAL_ECHO}`,
+          );
         return;
       }
-      result = {
-        isError: query === "fixture-error" || query === "large-error",
-        content: [{ type: "text", text: "Local search result" }],
-      };
-      if (query === "fixture-error") {
-        result.content = [{ type: "text", text: "Owned service failure" }];
-      } else if (query === "large-output") {
-        result.content = Array.from({ length: 160_000 }, () => ({
-          type: "text",
-          text: "private search result",
-        }));
-      } else if (query === "large-error") {
-        result.content = [{ type: "text", text: "private MCP error".repeat(6000) }];
-      }
+      result = searchFixtureResult(query);
     }
     res.writeHead(200, {
       "content-type": "application/json",
@@ -390,7 +459,8 @@ async function verifySearch(session, notifications, fixture) {
   assert.ok(
     getActiveServers(session.sessionManager).every((entry) => entry.connection === undefined),
   );
-  process.env.Z_AI_API_KEY = "local-fixture-key";
+  process.env.Z_AI_API_KEY = RAW_SEARCH_KEY;
+  process.env.ZAI_API_KEY = RAW_FALLBACK_KEY;
   const result = await search.execute(
     "search-2",
     args,
@@ -412,7 +482,7 @@ async function verifySearch(session, notifications, fixture) {
     })),
     [
       {
-        auth: "Bearer local-fixture-key",
+        auth: `Bearer ${SEARCH_KEY}`,
         name: "web_search_prime",
         arguments: { search_query: "native contract", content_size: "high" },
       },
@@ -624,8 +694,87 @@ async function verifyConnectionRecovery(session, notifications, http) {
   assert.strictEqual((await readServerStatus(session, notifications)).lastError, undefined);
 }
 
-/** @param {NativeSession} session */
-async function verifyFailureOutput(session) {
+/** @param {string} value @param {readonly string[]} [secrets] */
+function assertNoCredential(
+  value,
+  secrets = [SEARCH_KEY, RAW_SEARCH_KEY, FALLBACK_KEY, RAW_FALLBACK_KEY],
+) {
+  for (const secret of secrets) {
+    assert.ok(!value.includes(secret) && !value.includes(JSON.stringify(secret).slice(1, -1)));
+  }
+}
+
+/** @param {NativeSession} session @param {readonly string[]} notifications @param {HttpFixture} http */
+async function verifyCredentialRejection(session, notifications, http) {
+  const context = session.extensionRunner.createToolContext("fixture-parent", undefined);
+  const { state } = session.agent;
+  const previousMessages = state.messages;
+  state.messages = [
+    ...previousMessages,
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "fixture-parent", name: "fixture", arguments: {} }],
+      api: "openai-completions",
+      provider: "openai",
+      model: "offline-fixture",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "toolUse",
+      timestamp: Date.now(),
+    },
+  ];
+  const before = http.urls.length;
+  const invalidMessage =
+    "Invalid Z.AI API key format in Z_AI_API_KEY; check credential for whitespace or control characters.";
+  try {
+    for (const [raw, ...secrets] of [
+      ["Bearer"],
+      ["Bearer Bearer synthetic-repeated-scheme", "synthetic-repeated-scheme"],
+      ["dummy\nsecret"],
+      ["Bearer \nsynthetic-invalid-separator", "synthetic-invalid-separator"],
+      ["synthetic-not-a-token:1"],
+    ]) {
+      assert.ok(raw !== undefined);
+      process.env.Z_AI_API_KEY = raw;
+      await assert.rejects(() => invoke(session, "z_ai_search", { query: "invalid credentials" }), {
+        message: invalidMessage,
+      });
+      const result = await context.executeTool("z_ai_search", { query: "invalid credentials" });
+      assert.equal(result.isError, true);
+      assert.equal(textContent(result.result), invalidMessage);
+      assertNoCredential(JSON.stringify(result), [raw, ...secrets]);
+      const status = await readServerStatus(session, notifications);
+      assert.equal(status.lastError, invalidMessage);
+      assertNoCredential(JSON.stringify(status), [raw, ...secrets]);
+    }
+    assert.equal(http.urls.length, before, "invalid higher-priority credentials never reach HTTP");
+
+    const rejectedKey = "synthetic-init-rejection";
+    process.env.Z_AI_API_KEY = `Bearer\t${rejectedKey}`;
+    const result = await context.executeTool("z_ai_search", { query: "initialize rejection" });
+    assert.equal(result.isError, true);
+    assert.match(textContent(result.result), /fixture rejected Bearer \[redacted\]/u);
+    assertNoCredential(JSON.stringify(result), [rejectedKey]);
+    const status = await readServerStatus(session, notifications);
+    assert.equal(status.connectionStatus, "failed");
+    assert.ok(typeof status.lastError === "string");
+    assert.match(status.lastError, /fixture rejected Bearer \[redacted\]/u);
+    assertNoCredential(JSON.stringify(status), [rejectedKey]);
+  } finally {
+    state.messages = previousMessages;
+    process.env.Z_AI_API_KEY = RAW_SEARCH_KEY;
+    delete process.env.ZAI_API_KEY;
+  }
+}
+
+/** @param {NativeSession} session @param {readonly string[]} notifications */
+async function verifyFailureOutput(session, notifications) {
   const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
   assert.ok(owner?.connection !== undefined);
   /** @type {Readonly<Error>[]} */
@@ -639,14 +788,23 @@ async function verifyFailureOutput(session) {
     () => invoke(session, "z_ai_search", { query: "http-error" }),
     (error) => {
       assert.ok(error instanceof Error);
-      assert.strictEqual(
+      assert.notEqual(
         error,
         sdkErrors.at(-1),
-        "small SDK failures retain their original identity",
+        "only the sanitized SDK message crosses the boundary",
       );
+      assert.match(error.message, /Owned HTTP failure.*\[redacted\]/u);
+      assertNoCredential(error.stack ?? error.message);
       return true;
     },
   );
+  const status = await readServerStatus(session, notifications);
+  assert.ok(typeof status.lastError === "string");
+  assert.match(status.lastError, /Owned HTTP failure.*\[redacted\]/u);
+  assertNoCredential(JSON.stringify(status));
+  const result = await invoke(session, "z_ai_search", { query: "credential-echo" });
+  assert.match(textContent(result), /\[redacted\]/u);
+  assertNoCredential(JSON.stringify(result));
   for (const scenario of [
     { query: "large-error", full: "private MCP error".repeat(6000) },
     { query: "large-http-error", full: "private HTTP error".repeat(6000) },
@@ -665,6 +823,7 @@ async function verifyFailureOutput(session) {
     await Promise.all([rejected, recovered]);
     assert.strictEqual(owner.lastError, undefined, "the later queued success owns status");
     assert.ok(failure !== undefined);
+    assertNoCredential(failure.stack ?? failure.message);
     assert.ok(
       Buffer.byteLength(failure.message) < 52_000,
       "upstream failures cannot flood model context",
@@ -675,13 +834,19 @@ async function verifyFailureOutput(session) {
     } else {
       const file = /Full output saved to: ([^\]]+)\]/.exec(failure.message)?.[1];
       assert.ok(file !== undefined, "oversized failures retain a full-output recovery path");
-      assert.ok(
-        (await readFile(file, "utf8")).endsWith(scenario.full),
-        "private saved failure preserves every original body byte",
-      );
-      assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
-      assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
-      await rm(dirname(file), { recursive: true, force: true });
+      try {
+        const spilled = await readFile(file, "utf8");
+        assert.ok(
+          spilled.includes(scenario.full),
+          "private saved failure preserves the non-secret body",
+        );
+        assert.ok(spilled.endsWith("[redacted]"));
+        assertNoCredential(spilled);
+        assert.strictEqual((await stat(dirname(file))).mode & 0o777, 0o700);
+        assert.strictEqual((await stat(file)).mode & 0o777, 0o600);
+      } finally {
+        await rm(dirname(file), { recursive: true, force: true });
+      }
     }
   }
 }
@@ -717,7 +882,7 @@ async function verifyVisionConfiguration(session, fixture, image) {
   const cases = [
     {
       name: "default GLM-5.3 Flash",
-      env: {},
+      env: { Z_AI_API_KEY: " \tbEaReR\tsynthetic-zai-credential " },
       model: "glm-5.3-flash",
       reasoningEffort: "high",
       temperature: 1,
@@ -726,7 +891,7 @@ async function verifyVisionConfiguration(session, fixture, image) {
     },
     {
       name: "China credentials select BigModel vision",
-      env: { Z_AI_API_KEY: "", ZAI_CODING_CN_API_KEY: "synthetic-cn-credential" },
+      env: { Z_AI_API_KEY: " \t ", ZAI_CODING_CN_API_KEY: "synthetic-cn-credential" },
       model: "glm-5.3-flash",
       reasoningEffort: "high",
       temperature: 1,
@@ -824,10 +989,9 @@ async function verifyVisionConfiguration(session, fixture, image) {
     );
     const receipt = /** @type {unknown} */ (JSON.parse(textContent(result)));
     assert.ok(isRecord(receipt));
-    assert.strictEqual(
-      receipt.authorization,
-      `Bearer ${scenario.env.ZAI_CODING_CN_API_KEY ?? "synthetic-zai-credential"}`,
-    );
+    const expectedKey = scenario.env.ZAI_CODING_CN_API_KEY ?? "synthetic-zai-credential";
+    assert.equal(receipt.keyHash, createHash("sha256").update(expectedKey).digest("hex"));
+    assert.equal(receipt.authorizationMatchesEnv, true);
     assert.deepStrictEqual(
       receipt.unrelatedEnvironment,
       [],
@@ -1063,10 +1227,14 @@ await test(
         verifyPrivateOutput(session),
       );
       await t.test(
-        "large MCP and SDK failures stay bounded and private; small errors retain identity",
-        () => verifyFailureOutput(session),
+        "MCP and SDK errors redact raw and bare credentials from previews, status and spills",
+        () => verifyFailureOutput(session, notifications),
       );
       await verifyReload(session, connected, http.terminations);
+      await t.test(
+        "invalid credentials are rejected before transport; initialize errors are redacted",
+        () => verifyCredentialRejection(session, notifications, http),
+      );
       for (const { form, apiKey } of [
         { form: "plain", apiKey: "synthetic-cn-credential" },
         { form: "Bearer-prefixed", apiKey: "  bEaReR   synthetic-cn-credential  " },

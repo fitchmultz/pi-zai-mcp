@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -119,13 +120,16 @@ globalThis.fetch = (input, options) => {
   } else {
     url = input.toString();
   }
+  const key = process.env.Z_AI_API_KEY;
+  assert.ok(key !== undefined);
   const receipt = {
     url,
     pid: process.pid,
     sources: visualSources(body.messages),
-    authorization: new Headers(options.headers).get("authorization"),
+    keyHash: createHash("sha256").update(key).digest("hex"),
+    authorizationMatchesEnv: new Headers(options.headers).get("authorization") === `Bearer ${key}`,
     unrelatedEnvironment: ["ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "NODE_OPTIONS"].filter(
-      (key) => key in process.env,
+      (name) => name in process.env,
     ),
     model: body.model,
     maxTokens: body.max_tokens,

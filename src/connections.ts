@@ -6,7 +6,7 @@ import {
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { createRequire } from "node:module";
-import { getServiceAuth } from "./auth.ts";
+import { createCredentialRedactor, getServiceAuth } from "./auth.ts";
 import {
   httpServerUrl,
   visionCompletionsUrl,
@@ -162,7 +162,9 @@ async function connect(
   signal: AbortSignal,
 ): Promise<Client> {
   return connectWith(owner, signal, async () => {
-    const auth = await getServiceAuth(registry);
+    const { redact, remember } = createCredentialRedactor();
+    owner.redact = redact;
+    const auth = await getServiceAuth(registry, remember);
     if (auth === undefined) {
       throw new Error(
         "Missing Z.ai API key. Set Z_AI_API_KEY/ZAI_API_KEY/ZAI_CODING_CN_API_KEY or run pi /login for the zai or zai-coding-cn provider.",
@@ -170,13 +172,12 @@ async function connect(
     }
     const client = new Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
     if (owner.kind === "http") {
-      const key = auth.key.trim().replace(/^Bearer +/i, "");
       return {
         client,
         transport: new StreamableHTTPClientTransport(
           new URL(httpServerUrl(owner.id, auth.platform)),
           {
-            requestInit: { headers: { Authorization: `Bearer ${key}` } },
+            requestInit: { headers: { Authorization: `Bearer ${auth.key}` } },
           },
         ),
       };
