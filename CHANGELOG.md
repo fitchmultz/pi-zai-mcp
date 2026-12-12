@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.35 - 2026-12-12
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: sync Pi development dependencies to 1.10.0 (PEA-246) (#96) ([f38f4ad](https://github.com/fitchmultz/pi-zai-mcp/commit/f38f4ad4f06c50322c6b8fc35bd29fbbe7ce43f6))
+
+### What's Changed
+
+- chore: sync Pi development dependencies to 1.10.0 (PEA-246) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/96
+- Avoid spilling mirrored MCP results to disk by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/97
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.34...v0.2.35
+
 ## 0.2.34 - 2026-12-11
 
 <!-- npm-release:unreleased:start -->
