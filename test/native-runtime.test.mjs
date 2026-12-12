@@ -123,6 +123,11 @@ const RAW_SEARCH_KEY = ` \tbEaReR\t${SEARCH_KEY} \t`;
 const FALLBACK_KEY = "synthetic-fixture-fallback";
 const RAW_FALLBACK_KEY = ` Bearer\t${FALLBACK_KEY} `;
 const CREDENTIAL_ECHO = `${RAW_SEARCH_KEY} / ${SEARCH_KEY} / ${JSON.stringify(RAW_SEARCH_KEY)} / ${RAW_FALLBACK_KEY} / ${FALLBACK_KEY}`;
+const MIRRORED_RESULT = { body: "a".repeat(28_000), source: "fixture" };
+const MIRRORED_TEXT = `  ${JSON.stringify({
+  source: MIRRORED_RESULT.source,
+  body: MIRRORED_RESULT.body,
+})}`;
 
 /** @param {unknown} query */
 function searchFixtureResult(query) {
@@ -135,6 +140,19 @@ function searchFixtureResult(query) {
     };
   }
   switch (query) {
+    case "mirrored-result":
+      return {
+        content: [{ type: "text", text: MIRRORED_TEXT }],
+        structuredContent: MIRRORED_RESULT,
+      };
+    case "distinct-result":
+      return {
+        content: [
+          { type: "text", text: "Local search result" },
+          { type: "text", text: '{"summary":"A separate JSON block"}' },
+        ],
+        structuredContent: { count: 1 },
+      };
     case "fixture-error":
       return { isError: true, content: [{ type: "text", text: "Owned service failure" }] };
     case "large-error":
@@ -1299,6 +1317,29 @@ await test(
     );
   },
 );
+
+await test("native search does not spill mirrored JSON and keeps distinct structured data", async (t) => {
+  const fixture = await createFixture(t);
+  await searchFixture(t);
+  const session = await loadNativeSession(fixture);
+  try {
+    process.env.Z_AI_API_KEY = SEARCH_KEY;
+    await session.bindExtensions({ mode: "rpc" });
+    const mirrored = await invoke(session, "z_ai_search", { query: "mirrored-result" });
+    assert.ok(isRecord(mirrored.structuredContent));
+    assert.equal(mirrored.structuredContent.truncated, false);
+    assert.equal(mirrored.structuredContent.file, undefined);
+    assert.equal(textContent(mirrored), MIRRORED_TEXT);
+    const distinct = await invoke(session, "z_ai_search", { query: "distinct-result" });
+    assert.equal(
+      textContent(distinct),
+      'Local search result\n\n{"summary":"A separate JSON block"}\n\nStructured content:\n{\n  "count": 1\n}',
+    );
+  } finally {
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+    session.dispose();
+  }
+});
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url));
 let modelStoreCounter = 0;

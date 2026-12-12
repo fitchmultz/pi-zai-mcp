@@ -7,6 +7,7 @@ import {
 import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { isRecord, stringValue } from "./tools.ts";
 
 function unwrapJsonString(text: string): string {
@@ -55,6 +56,25 @@ function summarizeContentItem(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+function mirrorsStructuredContent(
+  item: unknown,
+  text: string,
+  structuredContent: unknown,
+): boolean {
+  // MCP servers can mirror structured data into a text block for older clients.
+  if (structuredContent === undefined || !isRecord(item) || item.type !== "text") {
+    return false;
+  }
+  if (isRecord(structuredContent) && !text.trimStart().startsWith("{")) {
+    return false;
+  }
+  try {
+    return isDeepStrictEqual(JSON.parse(text), structuredContent);
+  } catch {
+    return false;
+  }
+}
+
 export function summarizeMcpResult(result: unknown): string {
   if (!isRecord(result)) {
     return stringValue(result);
@@ -63,13 +83,17 @@ export function summarizeMcpResult(result: unknown): string {
   if (result.isError === true) {
     parts.push("[MCP tool reported an error]");
   }
+  const structuredContent = result.structuredContent;
+  let hasStructuredText = false;
   if (Array.isArray(result.content)) {
     for (const item of result.content) {
-      parts.push(summarizeContentItem(item));
+      const text = summarizeContentItem(item);
+      parts.push(text);
+      hasStructuredText ||= mirrorsStructuredContent(item, text, structuredContent);
     }
   }
-  if (result.structuredContent !== undefined) {
-    parts.push(`Structured content:\n${JSON.stringify(result.structuredContent, null, 2)}`);
+  if (structuredContent !== undefined && !hasStructuredText) {
+    parts.push(`Structured content:\n${JSON.stringify(structuredContent, null, 2)}`);
   }
   return parts.length > 0 ? parts.join("\n\n") : JSON.stringify(result, null, 2);
 }
