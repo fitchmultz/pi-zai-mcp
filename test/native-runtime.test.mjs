@@ -124,10 +124,10 @@ const FALLBACK_KEY = "synthetic-fixture-fallback";
 const RAW_FALLBACK_KEY = ` Bearer\t${FALLBACK_KEY} `;
 const CREDENTIAL_ECHO = `${RAW_SEARCH_KEY} / ${SEARCH_KEY} / ${JSON.stringify(RAW_SEARCH_KEY)} / ${RAW_FALLBACK_KEY} / ${FALLBACK_KEY}`;
 const MIRRORED_RESULT = { body: "a".repeat(28_000), source: "fixture" };
-const MIRRORED_TEXT = JSON.stringify({
+const MIRRORED_TEXT = `  ${JSON.stringify({
   source: MIRRORED_RESULT.source,
   body: MIRRORED_RESULT.body,
-});
+})}`;
 
 /** @param {unknown} query */
 function searchFixtureResult(query) {
@@ -147,7 +147,10 @@ function searchFixtureResult(query) {
       };
     case "distinct-result":
       return {
-        content: [{ type: "text", text: '{"summary":"Local search result"}' }],
+        content: [
+          { type: "text", text: "Local search result" },
+          { type: "text", text: '{"summary":"A separate JSON block"}' },
+        ],
         structuredContent: { count: 1 },
       };
     case "fixture-error":
@@ -1330,7 +1333,7 @@ await test("native search does not spill mirrored JSON and keeps distinct struct
     const distinct = await invoke(session, "z_ai_search", { query: "distinct-result" });
     assert.equal(
       textContent(distinct),
-      '{"summary":"Local search result"}\n\nStructured content:\n{\n  "count": 1\n}',
+      'Local search result\n\n{"summary":"A separate JSON block"}\n\nStructured content:\n{\n  "count": 1\n}',
     );
   } finally {
     await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });

@@ -56,7 +56,18 @@ function summarizeContentItem(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function matchesStructuredContent(text: string, structuredContent: unknown): boolean {
+function mirrorsStructuredContent(
+  item: unknown,
+  text: string,
+  structuredContent: unknown,
+): boolean {
+  // MCP servers can mirror structured data into a text block for older clients.
+  if (structuredContent === undefined || !isRecord(item) || item.type !== "text") {
+    return false;
+  }
+  if (isRecord(structuredContent) && !text.trimStart().startsWith("{")) {
+    return false;
+  }
   try {
     return isDeepStrictEqual(JSON.parse(text), structuredContent);
   } catch {
@@ -78,15 +89,7 @@ export function summarizeMcpResult(result: unknown): string {
     for (const item of result.content) {
       const text = summarizeContentItem(item);
       parts.push(text);
-      // MCP servers can mirror structured data into a text block for older clients.
-      if (
-        structuredContent !== undefined &&
-        !hasStructuredText &&
-        isRecord(item) &&
-        item.type === "text"
-      ) {
-        hasStructuredText = matchesStructuredContent(text, structuredContent);
-      }
+      hasStructuredText ||= mirrorsStructuredContent(item, text, structuredContent);
     }
   }
   if (structuredContent !== undefined && !hasStructuredText) {
