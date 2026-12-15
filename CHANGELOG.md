@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.36 - 2026-12-15
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- docs: clarify Z.AI README and expand AGENTS.md module map (#98) ([3e13dd5](https://github.com/fitchmultz/pi-zai-mcp/commit/3e13dd5fffbab5af72705badb4c480fec301be90))
+
+### What's Changed
+
+- docs: clarify Z.AI README and expand AGENTS.md module map by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/98
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.35...v0.2.36
+
 ## 0.2.35 - 2026-12-12
 
 <!-- npm-release:unreleased:start -->
