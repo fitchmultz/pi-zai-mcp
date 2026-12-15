@@ -20,6 +20,8 @@ For local clones, see [development setup](development.md#local-setup). Disable i
 
 ## Configure
 
+Use Pi's `/login` command or set one of the API key variables below. For China, use the `zai-coding-cn` login or `ZAI_CODING_CN_API_KEY` to select BigModel services.
+
 | Variable                                                    | Required | Default                     | Purpose                                                                                                                |
 | ----------------------------------------------------------- | -------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `Z_AI_API_KEY` / `ZAI_API_KEY` / `ZAI_CODING_CN_API_KEY`    | Yes*     | —                           | Bearer key for HTTP MCP and vision stdio server (env vars override Pi's stored provider key).                          |
@@ -66,6 +68,10 @@ For local clones, see [development setup](development.md#local-setup). Disable i
 - Action-specific fields: `output_type` (`code` | `prompt` | `spec` | `description`, required for `ui_to_artifact`), optional `programming_language`, `context`, `diagram_type`, `analysis_focus`.
 
 ## Runtime lifecycle, security, and boundaries
+
+Keep `extensions/zai-mcp-status.ts` enabled for `/zai-mcp-status`. Before first use, a service has no connection. Status also distinguishes connecting, failed and disconnected services. For failures, check `lastError`, credentials, plan entitlement and network access.
+
+Vision defaults to `glm-5.3-flash` with a 131,072-token output ceiling and `high` reasoning effort (thinking remains enabled). Set `Z_AI_VISION_REASONING_EFFORT` to `low`, `high`, or `max` for Flash/FlashX; higher effort can increase response time and token use. Large outputs can increase cost; set `Z_AI_VISION_MODEL_MAX_TOKENS` to reduce the output ceiling. The effort adapter modifies only the configured Flash/FlashX Chat Completions request in the vision child. Discarding stderr does not disable vendor file logging. Cancellation cannot guarantee that remote work or billing stops.
 
 - **Lazy connections & no auto-replay:** Connections open on first tool call (`/zai-mcp-status` reports `lazy_not_connected_until_first_use`). Calls serialize per server; closed/expired transports reconnect only on the next explicit call and never replay failed requests (note `@z_ai/mcp-server` itself retries internal errors up to twice and ignores MCP cancellation, so vision waits for child exit before releasing the queue).
 - **Shutdown & cancellation:** HTTP cancellation aborts local I/O immediately; `session_shutdown` gives HTTP `DELETE` 1 second, terminates transports/vision children once, and blocks late setup from reviving a closed server.
