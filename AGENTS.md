@@ -31,4 +31,4 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 - `test/native-runtime.test.mjs` owns split-resource loading, loopback HTTP MCP, real offline vision-child credential/cwd/stderr isolation, and reload/shutdown. `scripts/smoke.mjs` owns prompt metadata, argument shaping, auth precedence, and cancellation races.
 - Fast: `npm run format:check`, `npm run smoke` or `npm run test:runtime`.
-- Full: run `npm run format` then `npm run check` (also `check:compat`) and `npm run ci`. CI repeats the checks and adds `npm audit --omit=dev`.
+- Full: run `npm run format && npm run ci` (`ci` runs `check`, which `check:compat` aliases, plus `npm audit --omit=dev`).
