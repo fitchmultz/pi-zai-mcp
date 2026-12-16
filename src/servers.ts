@@ -3,6 +3,7 @@ import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/cl
 import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { isRecord } from "./tools.ts";
 
 const VISION_MCP_PACKAGE = "@z_ai/mcp-server";
 const VISION_MCP_BIN = "zai-mcp-server";
@@ -12,8 +13,8 @@ const CHINA_VISION_MODES = new Set(["ZHIPU_AI", "ZHIPUAI", "ZHIPU", "BIGMODEL"])
 const require = createRequire(import.meta.url);
 
 export type ServerId = "search" | "reader" | "zread" | "vision";
+export type HttpServerId = Exclude<ServerId, "vision">;
 export type ZaiPlatform = "ZAI" | "ZHIPU";
-type ServerKind = "http" | "stdio";
 
 export function visionCompletionsUrl(
   env: Readonly<Record<string, string>>,
@@ -45,14 +46,22 @@ export const ALL_SERVER_IDS = [
   "vision",
 ] as const satisfies readonly ServerId[];
 
-type ServerConfig = Readonly<{
-  id: ServerId;
+type HttpServerConfig = Readonly<{
+  id: HttpServerId;
   label: string;
-  kind: ServerKind;
-  command?: string;
-  args?: string[];
-  env?: Readonly<Record<string, string>>;
+  kind: "http";
 }>;
+
+type StdioServerConfig = Readonly<{
+  id: "vision";
+  label: string;
+  kind: "stdio";
+  command: string;
+  args: string[];
+  env: Readonly<Record<string, string>>;
+}>;
+
+type ServerConfig = HttpServerConfig | StdioServerConfig;
 
 export type Connection = Readonly<{
   client: Client;
@@ -123,17 +132,10 @@ function resolveVisionServerCommand(): { command: string; args: string[] } {
   const packageJsonPath = require.resolve(`${VISION_MCP_PACKAGE}/package.json`);
   const packageRoot = dirname(packageJsonPath);
   const packageJson: unknown = require(packageJsonPath);
-  if (packageJson === null || typeof packageJson !== "object" || !("bin" in packageJson)) {
+  if (!isRecord(packageJson) || !isRecord(packageJson.bin)) {
     throw new Error(`${VISION_MCP_PACKAGE} does not declare its binary.`);
   }
-  const bin = packageJson.bin;
-  let binPath: unknown;
-  if (typeof bin === "string") {
-    binPath = bin;
-  } else if (bin !== null && typeof bin === "object" && VISION_MCP_BIN in bin) {
-    binPath = bin[VISION_MCP_BIN];
-  }
-
+  const binPath = packageJson.bin[VISION_MCP_BIN];
   if (typeof binPath !== "string" || binPath.length === 0) {
     throw new Error(`${VISION_MCP_PACKAGE} does not declare the ${VISION_MCP_BIN} binary.`);
   }
@@ -177,15 +179,12 @@ const SERVER_FACTORIES = {
   },
 } satisfies Record<ServerId, () => ManagedServer>;
 
-export function httpServerUrl(id: ServerId, platform: ZaiPlatform): string {
-  if (id === "vision") {
-    throw new Error("Vision uses a local stdio server, not HTTP MCP.");
-  }
+export function httpServerUrl(id: HttpServerId, platform: ZaiPlatform): string {
   const paths = { search: "web_search_prime", reader: "web_reader", zread: "zread" };
   const host = platform === "ZHIPU" ? "open.bigmodel.cn" : "api.z.ai";
   return `https://${host}/api/mcp/${paths[id]}/mcp`;
 }
 
-export function createServers(serverIds: readonly ServerId[]): ManagedServer[] {
-  return serverIds.map((id) => SERVER_FACTORIES[id]());
+export function createServer(id: ServerId): ManagedServer {
+  return SERVER_FACTORIES[id]();
 }

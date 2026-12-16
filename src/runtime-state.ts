@@ -27,19 +27,13 @@ function sessionRegistry(): SessionRegistry {
   return state;
 }
 
-export function addActiveServers(session: object, servers: readonly ManagedServer[]): () => void {
+export function addActiveServer(session: object, server: ManagedServer): () => void {
   const state = sessionRegistry();
   const active = state.sessions.get(session) ?? new Set<ManagedServer>();
-  for (const server of servers) {
-    active.add(server);
-  }
-  if (active.size > 0) {
-    state.sessions.set(session, active);
-  }
+  active.add(server);
+  state.sessions.set(session, active);
   return () => {
-    for (const server of servers) {
-      active.delete(server);
-    }
+    active.delete(server);
     if (state.sessions.get(session) === active && active.size === 0) {
       state.sessions.delete(session);
     }

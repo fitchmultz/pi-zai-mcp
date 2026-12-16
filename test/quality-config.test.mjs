@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkSource } from "../scripts/check-lint-directives.mjs";
 
 const checker = fileURLToPath(new URL("../scripts/check-lint-directives.mjs", import.meta.url));
 const lintReason = /must name one approved rule and cite a recorded quality exception/;
@@ -15,7 +16,7 @@ const sequencing = "-- QX-TEST: Wait for each journal write before starting the 
 const typeTestReason = "@ts-expect-error: A nonstring value must be rejected.";
 
 /** @param {import("node:test").TestContext} t @param {string} file @param {string} source */
-async function check(t, file, source) {
+async function checkCli(t, file, source) {
   const root = await mkdtemp(join(tmpdir(), "zai-directive-policy-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(dirname(join(root, file)), { recursive: true });
@@ -27,9 +28,8 @@ async function check(t, file, source) {
   return result;
 }
 
-await test("directive policy inspects comments, not literals or prose", async (t) => {
-  const result = await check(
-    t,
+await test("directive policy inspects comments, not literals or prose", () => {
+  const findings = checkSource(
     "src/probe.ts",
     `export const literal = "// oxlint-disable";
 export const template = \`// @ts-ignore\`;
@@ -38,11 +38,10 @@ export const pattern = /oxlint-disable/;
 // Prose mentioning @ts-nocheck is not a directive.
 `,
   );
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, "");
+  assert.deepEqual(findings, []);
 });
 
-await test("directive policy accepts documented single-site operations in their intended scope", async (t) => {
+await test("directive policy accepts documented single-site operations in their intended scope", () => {
   const cases = [
     [
       "src/connections.ts",
@@ -57,19 +56,13 @@ await test("directive policy accepts documented single-site operations in their 
       `// ${typeTestReason}`,
     ]),
   ];
-  await Promise.all(
-    cases.map(([file, comment]) => {
-      assert.ok(file !== undefined && comment !== undefined);
-      return t.test(`${file}: ${comment}`, async (child) => {
-        const result = await check(child, file, `${comment}\nexport const value = 1;\n`);
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(result.stderr, "");
-      });
-    }),
-  );
+  for (const [file, comment] of cases) {
+    assert.ok(file !== undefined && comment !== undefined);
+    assert.deepEqual(checkSource(file, `${comment}\nexport const value = 1;\n`), [], file);
+  }
 });
 
-await test("directive policy rejects blanket, obscured and out-of-scope suppressions", async (t) => {
+await test("directive policy rejects blanket, obscured and out-of-scope suppressions", () => {
   /** @type {readonly (readonly [file: string, comment: string, reason: RegExp, line?: number])[]} */
   const cases = [
     [
@@ -168,22 +161,38 @@ await test("directive policy rejects blanket, obscured and out-of-scope suppress
     ["test/contracts.test-d.ts", "// @ts-expect-error", typeReason],
     ["test/contracts.test-d.ts", "// @ts-expect-error: short", typeReason],
   ];
-  await Promise.all(
-    cases.map(([file, comment, reason, line = 1]) =>
-      t.test(`${file}: ${comment}`, async (child) => {
-        const result = await check(child, file, `${comment}\nexport const value = 1;\n`);
-        assert.equal(result.status, 1);
-        const prefix = `${file}:${line}: `;
-        assert.ok(result.stderr.startsWith(prefix), result.stderr);
-        assert.equal(result.stderr.trimEnd().split("\n").length, 1);
-        assert.match(result.stderr.slice(prefix.length), reason);
-      }),
-    ),
+  for (const [file, comment, reason, line = 1] of cases) {
+    const findings = checkSource(file, `${comment}\nexport const value = 1;\n`);
+    assert.equal(findings.length, 1, `${file}: ${comment}`);
+    const prefix = `${file}:${line}: `;
+    const [finding] = findings;
+    assert.ok(finding !== undefined && finding.startsWith(prefix), finding);
+    assert.match(finding.slice(prefix.length), reason);
+  }
+});
+
+await test("directive policy fails closed on invalid source", () => {
+  assert.throws(
+    () => checkSource("src/probe.ts", "const = ;\n"),
+    /^Error: src\/probe\.ts: Cannot inspect directives in invalid source:/,
   );
 });
 
-await test("directive policy fails closed on invalid source", async (t) => {
-  const result = await check(t, "src/probe.ts", "const = ;\n");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /^src\/probe\.ts: Cannot inspect directives in invalid source:/);
+await test("directive policy CLI returns 0 on approved directives and 1 on violations", async (t) => {
+  const clean = await checkCli(
+    t,
+    "src/connections.ts",
+    `// oxlint-disable-next-line unicorn/prefer-add-event-listener ${sdkCallback}\nexport const value = 1;\n`,
+  );
+  assert.equal(clean.status, 0);
+  assert.equal(clean.stderr, "");
+
+  const rejected = await checkCli(
+    t,
+    "src/probe.ts",
+    "// oxlint-disable\nexport const value = 1;\n",
+  );
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /^src\/probe\.ts:1: /);
+  assert.match(rejected.stderr, lintReason);
 });

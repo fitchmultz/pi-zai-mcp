@@ -319,8 +319,8 @@ export default defineConfig({
         "**/*.spec.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-d.{ts,mts,cts}",
-        "scripts/smoke.mjs",
-        "test/fixtures/vision-offline.mjs",
+        "test/fixtures/**/*.mjs",
+        "test/helpers/**/*.mjs",
       ],
       rules: {
         "typescript/no-unnecessary-condition": [
@@ -376,26 +376,9 @@ export default defineConfig({
       },
     },
     {
-      files: ["scripts/smoke.mjs"],
+      files: ["test/native-http.test.mjs"],
       rules: {
-        // The smoke temporarily owns stdout/stderr.write and restores it in finally.
-        "no-param-reassign": ["error", { props: true, ignorePropertyModificationsFor: ["stream"] }],
-        "typescript/prefer-readonly-parameter-types": [
-          "error",
-          {
-            ...readonlyParameters,
-            allow: [
-              ...readonlyAllowances,
-              { from: "package", package: "node", name: "WriteStream" },
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: ["test/native-runtime.test.mjs"],
-      rules: {
-        // Cases share process.env and session reload/child disposal; parallel calls would test the wrong configuration.
+        // Sequential cases mutate process.env on one session in deterministic order.
         "no-await-in-loop": "off",
       },
     },

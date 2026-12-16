@@ -6,17 +6,17 @@ import {
   type CuratedRequest,
   type ZaiExtensionAPI,
 } from "./register-tool.ts";
-import { isRecord, searchArgs, visionArgs } from "./tools.ts";
+import { isRecord } from "./tools.ts";
 import { boundError, summarizeMcpResult, truncateForTool } from "./output.ts";
-import { callMcpTool, closeServers, connectWith, runExclusive } from "./connections.ts";
+import { callMcpTool, closeServers, runExclusive } from "./connections.ts";
 import {
-  addActiveServers,
+  addActiveServer,
   getActiveServers,
   registerStatusCommand,
   warnOnceIfMissingApiKey,
 } from "./runtime-state.ts";
-import { ALL_SERVER_IDS, createServers, type ManagedServer, type ServerId } from "./servers.ts";
-import { CredentialFormatError, getServiceAuth, hasApiKeySource } from "./auth.ts";
+import { ALL_SERVER_IDS, createServer, type ManagedServer, type ServerId } from "./servers.ts";
+import { CredentialFormatError, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 
@@ -95,12 +95,6 @@ function serverStatus(servers: readonly ManagedServer[]) {
   }));
 }
 
-function registerConfiguredTools(pi: ZaiExtensionAPI, servers: readonly ManagedServer[]) {
-  for (const owner of servers) {
-    REGISTRARS[owner.id](pi, owner);
-  }
-}
-
 function activeServerStatus(session: object) {
   const order = new Map<ServerId, number>(ALL_SERVER_IDS.map((id, index) => [id, index]));
   return serverStatus(
@@ -112,15 +106,15 @@ export function registerZaiMcpStatusCommand(pi: ZaiExtensionAPI): void {
   registerStatusCommand(pi, (session) => JSON.stringify(activeServerStatus(session), null, 2));
 }
 
-export function registerZaiMcpServers(pi: ZaiExtensionAPI, serverIds: readonly ServerId[]): void {
-  const servers = createServers(serverIds);
-  registerConfiguredTools(pi, servers);
+export function registerZaiMcpServer(pi: ZaiExtensionAPI, serverId: ServerId): void {
+  const server = createServer(serverId);
+  REGISTRARS[server.id](pi, server);
   // Only resources in the live session receive session_start; a host may load and drop others.
   // A host may also bind multiple sessions to one loaded extension instance, so track per session.
   const activeSessions = new Map<object, () => void>();
   pi.on("session_start", (_event, ctx) => {
     activeSessions.get(ctx.sessionManager)?.();
-    activeSessions.set(ctx.sessionManager, addActiveServers(ctx.sessionManager, servers));
+    activeSessions.set(ctx.sessionManager, addActiveServer(ctx.sessionManager, server));
     warnOnceIfMissingApiKey(
       ctx.sessionManager,
       () => hasApiKeySource(ctx.modelRegistry),
@@ -133,35 +127,16 @@ export function registerZaiMcpServers(pi: ZaiExtensionAPI, serverIds: readonly S
         }
       },
     );
-    const failed = servers.filter(
-      (owner) => owner.lastError !== undefined && owner.lastError.length > 0,
-    );
-    if (failed.length > 0 && ctx.hasUI) {
-      ctx.ui.notify(
-        `Z.ai MCP loaded with ${failed.length} error(s). Use /zai-mcp-status for details.`,
-        "warning",
-      );
-    }
   });
   pi.on("session_shutdown", async (_event, ctx) => {
-    const removeActiveServers = activeSessions.get(ctx.sessionManager);
+    const removeActiveServer = activeSessions.get(ctx.sessionManager);
     activeSessions.delete(ctx.sessionManager);
     try {
       if (activeSessions.size === 0) {
-        await closeServers(servers);
+        await closeServers([server]);
       }
     } finally {
-      removeActiveServers?.();
+      removeActiveServer?.();
     }
   });
 }
-
-export const testHelpers = {
-  closeServers,
-  connectWith,
-  getServiceAuth,
-  hasApiKeySource,
-  searchArgs,
-  truncateForTool,
-  visionArgs,
-};

@@ -34,6 +34,8 @@
   ],
   "scripts": {
     "check:compat": "npm run check",
+    "check:static": "npm run quality && npm run test:unit && npm run pack:check",
+    "check:runtime": "npm run typecheck && npm run test:runtime",
     "typecheck": "tsc --noEmit",
     "lint": "npm run lint:policy && oxlint --deny-warnings .",
     "lint:agent": "npm run lint -- --format=agent",
@@ -42,13 +44,13 @@
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "test:quality": "node --test test/quality-*.test.mjs",
-    "test:runtime": "node --test test/native-runtime.test.mjs",
-    "test": "npm run test:quality && npm run test:runtime",
+    "test:unit": "node --test test/unit-*.test.mjs",
+    "test:runtime": "node --test test/native-*.test.mjs",
+    "test": "npm run test:quality && npm run test:unit && npm run test:runtime",
     "quality": "npm run lint:agent && npm run format:check && npm run test:quality",
-    "build": "npm pack --dry-run",
-    "check": "npm run quality && npm run typecheck && npm run smoke && npm run test:runtime && npm run build",
-    "release:dry-run": "npm run ci && npm publish --dry-run",
-    "smoke": "node scripts/smoke.mjs",
+    "pack:check": "npm pack --dry-run",
+    "check": "npm run check:static && npm run check:runtime",
+    "release:dry-run": "npm audit --omit=dev",
     "ci": "npm run check && npm audit --omit=dev"
   },
   "dependencies": {

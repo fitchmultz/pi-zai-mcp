@@ -77,15 +77,11 @@ type RenderDetails = ReturnType<typeof resultDetails>;
 function renderProgress(
   result: TextResult,
   details: RenderDetails,
-  args: unknown,
 ): { target: string; message: string } {
   const progress = firstTextContent(result);
   const message =
     progress.length > 0 ? progress : (details.progress ?? "Starting Z.AI MCP call...");
-  const hasTarget = details.server !== undefined || details.tool !== undefined;
-  const target = hasTarget
-    ? `${details.server ?? "z_ai"}/${details.tool ?? "tool"}`
-    : stringValue(isRecord(args) ? args.action : undefined, "Z.AI MCP");
+  const target = `${details.server ?? "z_ai"}/${details.tool ?? "tool"}`;
   return { target, message };
 }
 
@@ -113,7 +109,7 @@ function resultHeader(details: RenderDetails, failed: boolean, theme: ResultThem
 type CuratedRenderContext = Readonly<
   Pick<
     Parameters<NonNullable<ToolDefinition<TSchema, unknown, unknown>["renderResult"]>>[3],
-    "args" | "isError" | "keyHint"
+    "isError" | "keyHint"
   >
 >;
 
@@ -125,7 +121,7 @@ export function renderCuratedResult(
 ): Text {
   const details = resultDetails(result.details);
   if (options.isPartial === true) {
-    const { target, message } = renderProgress(result, details, context.args);
+    const { target, message } = renderProgress(result, details);
     return new Text(
       `${theme.fg("warning", "running")} ${theme.fg("dim", target)}\n${theme.fg("toolOutput", message)}`,
       0,
@@ -268,7 +264,6 @@ export function visionArgs(
   const action = stringValue(params.action);
   const args = buildArgs(action, params, VISION_ACTION_ARGS);
   if (args === undefined) {
-    requireParam(params, "image_source", action);
     throw new Error(`Unsupported vision action '${action}'.`);
   }
   return Object.fromEntries(

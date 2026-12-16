@@ -13,8 +13,13 @@ on:
         description: Maintained fork commit resolved for this run; blank resolves main
         type: string
         default: ""
+      fork-artifact:
+        description: Prepared fork package from this workflow run, instead of building it again
+        type: string
+        default: ""
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -36,12 +41,13 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Use the repository package manager
         run: npm install --global "$(node -p 'require("./package.json").packageManager')"
-      - run: npm ci
-      - name: Enforce the canonical acceptance workflow
-        run: npm run ci
+      - run: npm ci --ignore-scripts
+      - name: Enforce static quality, unit contracts, pack check, and production audit
+        run: npm run check:static && npm audit --omit=dev
 
   compatibility:
     uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
     with:
       official-version: ${{ inputs.official-version }}
       fork-ref: ${{ inputs.fork-ref }}
+      fork-artifact: ${{ inputs.fork-artifact }}

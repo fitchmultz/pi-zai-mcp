@@ -8,7 +8,7 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 ## Architecture and code map
 
-- `package.json#pi.extensions` lists five independent resources. Four `extensions/zai-mcp-*.ts` entrypoints call `src/index.ts:registerZaiMcpServers`; `extensions/zai-mcp-status.ts` calls `registerZaiMcpStatusCommand`. `src/runtime-state.ts` shares the active server registry by session across these entrypoints.
+- `package.json#pi.extensions` lists five independent resources. Four `extensions/zai-mcp-*.ts` entrypoints call `src/index.ts:registerZaiMcpServer`; `extensions/zai-mcp-status.ts` calls `registerZaiMcpStatusCommand`. `src/runtime-state.ts` shares the active server registry by session across these entrypoints.
 - `src/index.ts` owns registration and execution. `src/register-tool.ts:createRegistrar` binds Pi tools; `src/curated-tools.ts` defines schemas, guidance and renderers. `src/tools.ts` shapes upstream arguments.
 - `src/auth.ts` selects credentials and platform. `src/servers.ts` defines service routes and vision child settings. `src/connections.ts` owns lazy MCP initialization, per-server FIFO queues, cancellation and shutdown. Search, reader and Zread use HTTP; vision runs a local stdio child that sends visual inputs to the provider.
 - `src/vision-fetch.mjs` adapts reasoning effort in the child only. `src/output.ts` bounds previews and saves full text where private permissions are supported.
@@ -29,6 +29,6 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 ## Verification
 
-- `test/native-runtime.test.mjs` owns split-resource loading, loopback HTTP MCP, real offline vision-child credential/cwd/stderr isolation, and reload/shutdown. `scripts/smoke.mjs` owns prompt metadata, argument shaping, auth precedence, and cancellation races.
-- Fast: `npm run format:check`, `npm run smoke` or `npm run test:runtime`.
-- Full: run `npm run format && npm run ci` (`ci` runs `check`, which `check:compat` aliases, plus `npm audit --omit=dev`).
+- `test/unit-contracts.test.mjs` owns prompt metadata, argument shaping, truncation/summarization, vision server/adapter settings, and connection cancellation races. `test/native-http.test.mjs` owns `ModelRegistry` auth precedence, split-resource loading, loopback HTTP MCP, redaction/spills, and multi-session isolation. `test/native-vision.test.mjs` owns real offline vision-child credential/cwd/stderr isolation and cancel/timeout child retirement.
+- Fast: `npm run format:check`, `npm run test:unit`, `npm run check:static` or `npm run check:runtime`.
+- Full: run `npm run format && npm run ci` (`ci` runs `check` = `check:static && check:runtime`, which `check:compat` aliases, plus `npm audit --omit=dev`).
