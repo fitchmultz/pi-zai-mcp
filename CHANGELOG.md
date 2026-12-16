@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.37 - 2026-12-16
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- refactor: retire pre-0.2.35 shims, split CI lanes with release coverage reuse, and speed up tests (#99) ([becf0ee](https://github.com/fitchmultz/pi-zai-mcp/commit/becf0eee46de2d774903265aedce117d64e4cfbe))
+
+### What's Changed
+
+- refactor: retire pre-0.2.35 shims, split CI lanes with release coverage reuse, and speed up tests by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/99
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.36...v0.2.37
+
 ## 0.2.36 - 2026-12-15
 
 <!-- npm-release:unreleased:start -->
