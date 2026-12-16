@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
 
 const sourceExtension = /\.(?:[cm]?[jt]sx?)$/;
@@ -102,9 +103,8 @@ function violation(path, directive) {
   return "Lint directives must name one approved rule and cite a recorded quality exception: -- QX-ID: specific reason.";
 }
 
-/** @param {string} path @returns {Promise<string[]>} */
-async function checkFile(path) {
-  const source = await readFile(path, "utf8");
+/** @param {string} path @param {string} source @returns {string[]} */
+export function checkSource(path, source) {
   const parsed = parseSync(path, source);
   if (parsed.errors.length > 0) {
     throw new Error(
@@ -128,6 +128,12 @@ async function checkFile(path) {
   return findings;
 }
 
+/** @param {string} path @returns {Promise<string[]>} */
+async function checkFile(path) {
+  const source = await readFile(path, "utf8");
+  return checkSource(path, source);
+}
+
 async function main() {
   const paths = process.argv.slice(2);
   if (paths.includes("--help") || paths.includes("-h")) {
@@ -149,7 +155,9 @@ async function main() {
   }
 }
 
-main().catch((/** @type {unknown} */ error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((/** @type {unknown} */ error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

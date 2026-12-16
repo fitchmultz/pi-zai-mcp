@@ -28,8 +28,10 @@ Tested against [supported Pi hosts](reference.md) (official Pi and `fitchmultz/p
 
 ```bash
 npm run format
-npm run check      # lint + directive policy, format:check, scope tests, typecheck, smoke, native runtime, pack dry-run
-npm run ci         # check + production npm audit --omit=dev
+npm run check:static   # lint + directive policy, format:check, scope tests, unit contracts, pack dry-run
+npm run check:runtime  # typecheck + native HTTP and offline vision runtime suites
+npm run check          # check:static + check:runtime (aliased by check:compat)
+npm run ci             # check + production npm audit --omit=dev
 ```
 
 Run with an empty HOME/agent profile. `npm run check` (`check:compat`) exercises all five split extension resources, auth precedence, loopback HTTP MCP (bounded spill files, expired-session recovery without replay, `/zai-mcp-status`), and the real bundled vision child with intercepted `fetch` and denied network (credential/env isolation, `ctx.cwd` path resolution, stderr draining, and child exit before releasing the queue after cancel/timeout).
@@ -56,11 +58,11 @@ After adding overrides to an existing Pi npm root, reinstall `pi-zai-mcp` there 
 
 `oxlint.config.ts`, `scripts/check-lint-directives.mjs`, `test/quality-config.test.mjs`, and `test/quality-language.test.mjs` enforce strict type-aware linting, checked JS/TS scope, and single-site `-- QX-ID: <reason>` directives:
 
-| ID       | Scope & rationale                                                                                                                                                                                                         |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QX-001` | `unicorn/prefer-add-event-listener` on `Client.onclose` in `src/connections.ts`: MCP SDK exposes a callback property rather than `EventTarget`.                                                                           |
-| `QX-002` | `no-await-in-loop` off in `src/auth.ts` and `test/native-runtime.test.mjs`: auth stops at the first resolved key without invoking later provider commands, and native runtime scenarios share ordered child/env teardown. |
-| `QX-003` | `no-param-reassign` allowing `owner` property updates in `src/index.ts`/`src/connections.ts` and `stream.write` patching in `scripts/smoke.mjs`.                                                                          |
+| ID       | Scope & rationale                                                                                                                                                                                                                               |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QX-001` | `unicorn/prefer-add-event-listener` on `Client.onclose` in `src/connections.ts`: MCP SDK exposes a callback property rather than `EventTarget`.                                                                                                 |
+| `QX-002` | `no-await-in-loop` off in `src/auth.ts` and `test/native-http.test.mjs`: auth stops at the first resolved key without invoking later provider commands, and native HTTP credential/error scenarios mutate `process.env` in deterministic order. |
+| `QX-003` | `no-param-reassign` allowing `owner` property updates in `src/index.ts`/`src/connections.ts`: only the explicit `ManagedServer` lifecycle owner mutates transport and queue state.                                                              |
 
 ## Automatic npm releases
 

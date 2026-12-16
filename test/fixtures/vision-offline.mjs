@@ -9,25 +9,27 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { syncBuiltinESMExports } from "node:module";
 
-// A real child's write callback must complete without exposing its synthetic diagnostics.
-/** @type {Promise<void>} */
-const stderrDrained = new Promise((resolve) => {
-  process.stderr.write("private fixture stderr".repeat(100_000), () => {
-    resolve();
+const preloadParams = new URL(import.meta.url).searchParams;
+const serverName = preloadParams.get("serverName") ?? process.env.SERVER_NAME;
+const markerLogPath = preloadParams.get("logPath") ?? process.env.ZAI_MCP_LOG_PATH;
+if (serverName === "fixture-flood-stderr") {
+  // Verify high-volume child stderr drains cleanly without pipe backpressure or output leaks.
+  /** @type {Promise<void>} */
+  const stderrDrained = new Promise((resolve) => {
+    process.stderr.write("private fixture stderr".repeat(100_000), () => {
+      resolve();
+    });
   });
-});
+  await stderrDrained;
+}
 
-await stderrDrained;
-
-const serverName = process.env.SERVER_NAME;
 if (serverName?.startsWith("fixture-hold-initialize-") === true) {
-  const logPath = process.env.ZAI_MCP_LOG_PATH;
-  assert.ok(logPath !== undefined);
+  assert.ok(markerLogPath !== undefined);
   const marker = `OFFLINE_INITIALIZE_STARTED ${serverName}`;
-  if (!readFileSync(logPath, "utf8").includes(marker)) {
+  if (!readFileSync(markerLogPath, "utf8").includes(marker)) {
     const server = new McpServer({ name: serverName, version: "1" });
     server.server.setRequestHandler(InitializeRequestSchema, () => {
-      appendFileSync(logPath, `${marker}\n`);
+      appendFileSync(markerLogPath, `${marker} pid=${process.pid}\n`);
       return new Promise(() => {
         /* Held until native client disposal, not a fabricated protocol reply. */
       });
@@ -103,11 +105,10 @@ globalThis.fetch = (input, options) => {
       "top_p" in body &&
       "messages" in body,
   );
-  const held = /hold-offline-fetch-\w+/.exec(options.body)?.[0];
+  const held = /hold-offline-fetch-[\w-]+/.exec(options.body)?.[0];
   if (held !== undefined) {
-    const logPath = process.env.ZAI_MCP_LOG_PATH;
-    assert.ok(logPath !== undefined);
-    appendFileSync(logPath, `OFFLINE_FETCH_STARTED ${held}\n`);
+    assert.ok(markerLogPath !== undefined);
+    appendFileSync(markerLogPath, `OFFLINE_FETCH_STARTED ${held} pid=${process.pid}\n`);
     return new Promise(() => {
       /* Held until the extension disposes this real vendor child. */
     });

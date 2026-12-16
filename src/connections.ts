@@ -182,25 +182,21 @@ async function connect(
         ),
       };
     }
-    if (owner.command === undefined || owner.command.length === 0) {
-      throw new Error(`Missing command for ${owner.id}`);
-    }
+    const configuredMode = owner.env.Z_AI_MODE;
     const env: Record<string, string> = {
       ...owner.env,
       Z_AI_MODE:
-        owner.env?.Z_AI_MODE === undefined || owner.env.Z_AI_MODE.length === 0
+        configuredMode === undefined || configuredMode.length === 0
           ? auth.platform
-          : owner.env.Z_AI_MODE,
+          : configuredMode,
       Z_AI_API_KEY: auth.key,
     };
-    if (owner.id === "vision") {
-      env.Z_AI_VISION_CHAT_COMPLETIONS_URL = visionCompletionsUrl(env, auth.platform);
-    }
+    env.Z_AI_VISION_CHAT_COMPLETIONS_URL = visionCompletionsUrl(env, auth.platform);
     return {
       client,
       transport: new StdioClientTransport({
         command: owner.command,
-        ...(owner.args === undefined ? {} : { args: owner.args }),
+        args: owner.args,
         env,
         stderr: "ignore",
       }),
@@ -334,33 +330,29 @@ async function settleWithin(promise: Promise<unknown>, timeoutMs: number): Promi
   }
 }
 
-export async function closeServers(
-  servers: readonly ManagedServer[],
+export async function closeServer(
+  owner: ManagedServer,
   terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS,
 ): Promise<void> {
-  await Promise.allSettled(
-    servers.map(async (owner) => {
-      if (owner.closePromise !== undefined) {
-        return owner.closePromise;
+  if (owner.closePromise !== undefined) {
+    return owner.closePromise;
+  }
+  owner.closed = true;
+  owner.controller?.abort();
+  const connection = owner.connection;
+  const disconnecting = owner.disconnectPromise;
+  owner.connection = undefined;
+  owner.connectionStatus = "disconnected";
+  owner.connectPromise = undefined;
+  owner.callQueue = undefined;
+  owner.closePromise = (async () => {
+    try {
+      if (connection?.transport instanceof StreamableHTTPClientTransport) {
+        await settleWithin(connection.transport.terminateSession(), terminateTimeoutMs);
       }
-      owner.closed = true;
-      owner.controller?.abort();
-      const connection = owner.connection;
-      const disconnecting = owner.disconnectPromise;
-      owner.connection = undefined;
-      owner.connectionStatus = "disconnected";
-      owner.connectPromise = undefined;
-      owner.callQueue = undefined;
-      owner.closePromise = (async () => {
-        try {
-          if (connection?.transport instanceof StreamableHTTPClientTransport) {
-            await settleWithin(connection.transport.terminateSession(), terminateTimeoutMs);
-          }
-        } finally {
-          await Promise.all([connection?.close(), disconnecting]);
-        }
-      })();
-      return owner.closePromise;
-    }),
-  );
+    } finally {
+      await Promise.allSettled([connection?.close(), disconnecting]);
+    }
+  })();
+  return owner.closePromise;
 }

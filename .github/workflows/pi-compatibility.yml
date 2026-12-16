@@ -13,8 +13,13 @@ on:
         description: Maintained fork commit resolved for this run; blank resolves main
         type: string
         default: ""
+      fork-artifact:
+        description: Prepared fork package from this workflow run, instead of building it again
+        type: string
+        default: ""
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -32,16 +37,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.22.3"
-          cache: npm
-          cache-dependency-path: package-lock.json
       - name: Use the repository package manager
         run: npm install --global "$(node -p 'require("./package.json").packageManager')"
-      - run: npm ci
-      - name: Enforce the canonical acceptance workflow
-        run: npm run ci
+      - name: Audit production lockfile dependencies
+        run: npm audit --omit=dev --package-lock-only
 
   compatibility:
     uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
     with:
       official-version: ${{ inputs.official-version }}
       fork-ref: ${{ inputs.fork-ref }}
+      fork-artifact: ${{ inputs.fork-artifact }}
