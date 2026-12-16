@@ -12,7 +12,7 @@ import zaiMcpSearch from "../extensions/zai-mcp-search.ts";
 import zaiMcpStatus from "../extensions/zai-mcp-status.ts";
 import zaiMcpVision from "../extensions/zai-mcp-vision.ts";
 import zaiMcpZread from "../extensions/zai-mcp-zread.ts";
-import { closeServers, connectWith } from "../src/connections.ts";
+import { closeServer, connectWith } from "../src/connections.ts";
 import { summarizeMcpResult, truncateForTool } from "../src/output.ts";
 import { createServer, httpServerUrl, visionCompletionsUrl } from "../src/servers.ts";
 import { isRecord, renderCuratedResult, searchArgs, visionArgs, zreadArgs } from "../src/tools.ts";
@@ -419,7 +419,7 @@ await test("vision server config and isolated fetch adapter resolve routes, mode
   ]);
 });
 
-await test("connectWith and closeServers handle cancellation and bounded HTTP shutdown races", async () => {
+await test("connectWith and closeServer handle cancellation and bounded HTTP shutdown races", async () => {
   {
     let closeCalls = 0;
     /** @type {PromiseWithResolvers<{ signal: AbortSignal }>} */
@@ -501,7 +501,7 @@ await test("connectWith and closeServers handle cancellation and bounded HTTP sh
       },
     };
     const started = Date.now();
-    await closeServers([hanging, rejected], 20);
+    await Promise.all([closeServer(hanging, 20), closeServer(rejected, 20)]);
     assert.ok(Date.now() - started < 500);
     assert.equal(hangingCloseCalls, 1);
     assert.equal(rejectedCloseCalls, 1);
@@ -539,7 +539,7 @@ await test("connectWith and closeServers handle cancellation and bounded HTTP sh
       });
       const rejected = assert.rejects(pending, /cancelled|shut down/);
       await started.promise;
-      await Promise.all([closeServers([server]), closeServers([server])]);
+      await Promise.all([closeServer(server), closeServer(server)]);
       wait.resolve();
       await rejected;
       assert.equal(closeCalls, 1, `${phase}: teardown closes each owned transport once`);

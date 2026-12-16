@@ -8,7 +8,7 @@ import {
 } from "./register-tool.ts";
 import { isRecord } from "./tools.ts";
 import { boundError, summarizeMcpResult, truncateForTool } from "./output.ts";
-import { callMcpTool, closeServers, runExclusive } from "./connections.ts";
+import { callMcpTool, closeServer, runExclusive } from "./connections.ts";
 import {
   addActiveServer,
   getActiveServers,
@@ -133,7 +133,7 @@ export function registerZaiMcpServer(pi: ZaiExtensionAPI, serverId: ServerId): v
     activeSessions.delete(ctx.sessionManager);
     try {
       if (activeSessions.size === 0) {
-        await closeServers([server]);
+        await closeServer(server);
       }
     } finally {
       removeActiveServer?.();

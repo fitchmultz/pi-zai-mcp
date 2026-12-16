@@ -330,33 +330,29 @@ async function settleWithin(promise: Promise<unknown>, timeoutMs: number): Promi
   }
 }
 
-export async function closeServers(
-  servers: readonly ManagedServer[],
+export async function closeServer(
+  owner: ManagedServer,
   terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS,
 ): Promise<void> {
-  await Promise.allSettled(
-    servers.map(async (owner) => {
-      if (owner.closePromise !== undefined) {
-        return owner.closePromise;
+  if (owner.closePromise !== undefined) {
+    return owner.closePromise;
+  }
+  owner.closed = true;
+  owner.controller?.abort();
+  const connection = owner.connection;
+  const disconnecting = owner.disconnectPromise;
+  owner.connection = undefined;
+  owner.connectionStatus = "disconnected";
+  owner.connectPromise = undefined;
+  owner.callQueue = undefined;
+  owner.closePromise = (async () => {
+    try {
+      if (connection?.transport instanceof StreamableHTTPClientTransport) {
+        await settleWithin(connection.transport.terminateSession(), terminateTimeoutMs);
       }
-      owner.closed = true;
-      owner.controller?.abort();
-      const connection = owner.connection;
-      const disconnecting = owner.disconnectPromise;
-      owner.connection = undefined;
-      owner.connectionStatus = "disconnected";
-      owner.connectPromise = undefined;
-      owner.callQueue = undefined;
-      owner.closePromise = (async () => {
-        try {
-          if (connection?.transport instanceof StreamableHTTPClientTransport) {
-            await settleWithin(connection.transport.terminateSession(), terminateTimeoutMs);
-          }
-        } finally {
-          await Promise.all([connection?.close(), disconnecting]);
-        }
-      })();
-      return owner.closePromise;
-    }),
-  );
+    } finally {
+      await Promise.allSettled([connection?.close(), disconnecting]);
+    }
+  })();
+  return owner.closePromise;
 }
