@@ -55,6 +55,8 @@ await test("all maintained source is linted and belongs to the strict checked-JS
     "allowJs",
     "checkJs",
     "strict",
+    "noUnusedLocals",
+    "noUnusedParameters",
     "noImplicitReturns",
     "noFallthroughCasesInSwitch",
     "noImplicitOverride",
@@ -68,4 +70,7 @@ await test("all maintained source is linted and belongs to the strict checked-JS
     assert.equal(options.get(key), true, `Effective ${key} must remain enabled`);
   }
   assert.equal(options.get("noCheck"), false, "The compiler must report diagnostics");
+  if (inventory.some((path) => /\.d\.[cm]?ts$/.test(path))) {
+    assert.notEqual(options.get("skipLibCheck"), true, "Check maintained declarations in full");
+  }
 });

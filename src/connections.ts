@@ -1,10 +1,11 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
+  Client,
+  SdkError,
+  SdkErrorCode,
+  SdkHttpError,
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createRequire } from "node:module";
 import { createCredentialRedactor, getServiceAuth } from "./auth.ts";
 import {
@@ -24,7 +25,6 @@ if (!isRecord(packageJson) || typeof packageJson.version !== "string") {
 const EXTENSION_VERSION = packageJson.version;
 const DEFAULT_TIMEOUT_MS = positiveIntegerFromEnv("Z_AI_MCP_TIMEOUT_MS", 300_000);
 const SHUTDOWN_TIMEOUT_MS = 1_000;
-const REQUEST_TIMEOUT_CODE: number = ErrorCode.RequestTimeout;
 
 function positiveIntegerFromEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -286,16 +286,19 @@ export async function callMcpTool(
       ? connection.transport.sessionId
       : undefined;
   try {
-    return await connection.client.callTool({ name: toolName, arguments: args }, undefined, {
-      signal: combinedSignal,
-      timeout: DEFAULT_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-      onprogress: (progress) => {
-        if (progress.message !== undefined && progress.message.length > 0) {
-          onProgress?.(progress.message);
-        }
+    return await connection.client.callTool(
+      { name: toolName, arguments: args },
+      {
+        signal: combinedSignal,
+        timeout: DEFAULT_TIMEOUT_MS,
+        resetTimeoutOnProgress: true,
+        onprogress: (progress) => {
+          if (progress.message !== undefined && progress.message.length > 0) {
+            onProgress?.(progress.message);
+          }
+        },
       },
-    });
+    );
   } catch (error) {
     if (shouldDisconnect(error, combinedSignal, sessionId)) {
       // The vendor ignores MCP cancellation; finish disposal before releasing this server's queue.
@@ -312,8 +315,8 @@ function shouldDisconnect(
 ): boolean {
   return (
     signal.aborted ||
-    (error instanceof McpError && error.code === REQUEST_TIMEOUT_CODE) ||
-    (sessionId !== undefined && error instanceof StreamableHTTPError && error.code === 404)
+    (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) ||
+    (sessionId !== undefined && error instanceof SdkHttpError && error.data.status === 404)
   );
 }
 

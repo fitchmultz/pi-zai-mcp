@@ -4,17 +4,19 @@ import { parseSync } from "oxc-parser";
 
 const sourceExtension = /\.(?:[cm]?[jt]sx?)$/;
 const lintDirective = /^(?:oxlint|eslint)-(?:disable|enable)\b|^(?:oxlint|eslint)\s+\S/;
-const typeDirective = /^@ts-(?:ignore|nocheck|expect-error)/;
+const lineBreak = /\r\n|[\r\n\u2028\u2029]/;
+const typeDirective = /^@ts-(?:ignore|nocheck|expect-error)/i;
 const approvedDisable =
   /^oxlint-disable-next-line\s+([a-z0-9-]+(?:\/[a-z0-9-]+)?)\s+--\s+(QX-[A-Z0-9-]+):\s+(.+)$/;
-/** @type {readonly Readonly<{id: string; rule: string; file: string}>[]} */
-const approvedDirectives = [
-  {
+const approvedDirectives = ["client.onclose = resolve;", "connection.client.onclose = () => {"].map(
+  (target) => ({
     id: "QX-001",
     rule: "unicorn/prefer-add-event-listener",
     file: "src/connections.ts",
-  },
-];
+    target,
+  }),
+);
+/** @typedef {typeof approvedDirectives[number]} ApprovedSite */
 
 /** @param {string} path @returns {Promise<string[]>} */
 async function sourceFiles(path) {
@@ -39,12 +41,7 @@ async function sourceFiles(path) {
 
 /** @param {string} value @returns {string[]} */
 function commentLines(value) {
-  return value.split(/\r?\n/).map((line) =>
-    line
-      .trim()
-      .replace(/^\*\s?/, "")
-      .trim(),
-  );
+  return value.split(lineBreak).map((line) => line.trim().replace(/^[*/]+\s*/, ""));
 }
 
 /** @param {string} reason @returns {boolean} */
@@ -64,25 +61,17 @@ function usefulReason(reason) {
 function typeViolation(path, directive) {
   const description = directive.replace(/^@ts-expect-error\b\s*:?\s*/, "");
   if (
-    /\.test-d\.[cm]?ts$/.test(path) &&
+    /\.(?:test|spec)-d\.[cm]?ts$/.test(path) &&
     /^@ts-expect-error(?:\s|:|$)/.test(directive) &&
     description.trim().length >= 10
   ) {
     return;
   }
-  return "Compiler suppressions require a described @ts-expect-error in a dedicated *.test-d.{ts,mts,cts} type test.";
+  return "Compiler suppressions require a described @ts-expect-error in a dedicated *.test-d or *.spec-d type test.";
 }
 
-/** @param {string} path @param {string} rule @param {string} id @returns {boolean} */
-function approvedSite(path, rule, id) {
-  const normalizedPath = relative(process.cwd(), resolve(path)).replaceAll("\\", "/");
-  return approvedDirectives.some(
-    (entry) => entry.id === id && entry.rule === rule && entry.file === normalizedPath,
-  );
-}
-
-/** @param {string} path @param {string} directive @returns {string | undefined} */
-function violation(path, directive) {
+/** @param {string} path @param {string} directive @param {string | undefined} target @returns {string | ApprovedSite | undefined} */
+function inspectDirective(path, directive, target) {
   if (typeDirective.test(directive)) {
     return typeViolation(path, directive);
   }
@@ -90,19 +79,18 @@ function violation(path, directive) {
     return;
   }
   const [, rule, id, reason] = approvedDisable.exec(directive) ?? [];
-  if (
-    rule !== undefined &&
-    id !== undefined &&
-    reason !== undefined &&
-    usefulReason(reason) &&
-    approvedSite(path, rule, id)
-  ) {
-    return;
+  const file = relative(process.cwd(), resolve(path)).replaceAll("\\", "/");
+  const site = approvedDirectives.find(
+    (entry) =>
+      entry.id === id && entry.rule === rule && entry.file === file && entry.target === target,
+  );
+  if (site && reason !== undefined && usefulReason(reason)) {
+    return site;
   }
   return "Lint directives must name one approved rule and cite a recorded quality exception: -- QX-ID: specific reason.";
 }
 
-/** @param {string} path @param {string} source @returns {string[]} */
+/** @param {string} path @param {string} source @returns {{findings: string[]; sites: Set<ApprovedSite>}} */
 export function checkSource(path, source) {
   const parsed = parseSync(path, source);
   if (parsed.errors.length > 0) {
@@ -112,25 +100,29 @@ export function checkSource(path, source) {
   }
   /** @type {string[]} */
   const findings = [];
+  /** @type {Set<ApprovedSite>} */
+  const sites = new Set();
+  const lines = source.split(lineBreak);
   for (const comment of parsed.comments) {
-    const line = source.slice(0, comment.start).split("\n").length;
+    const line = source.slice(0, comment.start).split(lineBreak).length;
     for (const [offset, directive] of commentLines(comment.value).entries()) {
-      const problem =
-        /[\r\n]/.test(comment.value) && lintDirective.test(directive)
+      const result =
+        lineBreak.test(comment.value) && lintDirective.test(directive)
           ? "Lint directives must use a single-line comment; continuation lines can hide extra rules."
-          : violation(path, directive);
-      if (problem !== undefined) {
-        findings.push(`${path}:${line + offset}: ${problem}`);
+          : inspectDirective(path, directive, lines[line]?.trim());
+      if (result === undefined) {
+        continue;
+      }
+      if (typeof result === "string") {
+        findings.push(`${path}:${line + offset}: ${result}`);
+      } else if (sites.has(result)) {
+        findings.push(`${path}:${line}: Duplicate ${result.id} directive for ${result.target}`);
+      } else {
+        sites.add(result);
       }
     }
   }
-  return findings;
-}
-
-/** @param {string} path @returns {Promise<string[]>} */
-async function checkFile(path) {
-  const source = await readFile(path, "utf8");
-  return checkSource(path, source);
+  return { findings, sites };
 }
 
 async function main() {
@@ -147,7 +139,17 @@ async function main() {
   const files = new Set(
     (await Promise.all((paths.length > 0 ? paths : ["."]).map(sourceFiles))).flat(),
   );
-  const findings = (await Promise.all([...files].map(checkFile))).flat();
+  const results = await Promise.all(
+    [...files].map(async (file) => checkSource(file, await readFile(file, "utf8"))),
+  );
+  const findings = results.flatMap((result) => result.findings);
+  if (paths.length === 0) {
+    for (const site of approvedDirectives) {
+      if (!results.some((result) => result.sites.has(site))) {
+        findings.push(`${site.file}: Stale ${site.id} approval for ${site.target}`);
+      }
+    }
+  }
   if (findings.length > 0) {
     console.error(findings.join("\n"));
     process.exitCode = 1;
