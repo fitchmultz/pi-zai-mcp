@@ -33,7 +33,7 @@ const readonlyAllowances = [
       "TransformStreamDefaultController",
     ],
   },
-  // ES2024 (without DOM) uses Node web globals, some merged with Undici declarations.
+  // Without DOM, Node supplies web globals, some merged with Undici declarations.
   {
     from: "package",
     package: "node",
@@ -89,7 +89,7 @@ const readonlyAllowances = [
   },
   {
     from: "package",
-    package: "@modelcontextprotocol/sdk",
+    package: "@modelcontextprotocol/client",
     name: ["Client", "StreamableHTTPClientTransport", "StdioClientTransport"],
   },
   // The explicit lifecycle owner advances its SDK handles and queues.
@@ -126,7 +126,7 @@ export default defineConfig({
     respectEslintDisableDirectives: false,
   },
   rules: {
-    "array-callback-return": "error",
+    "array-callback-return": ["error", { checkForEach: true, allowVoid: false }],
     "typescript/no-explicit-any": ["error", { fixToUnknown: false, ignoreRestArgs: false }],
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
@@ -237,6 +237,7 @@ export default defineConfig({
         ignoreVoidReturningFunctions: false,
       },
     ],
+    "no-void": ["error", { allowAsStatement: true }],
     "typescript/no-meaningless-void-operator": "error",
     "promise/always-return": ["error", { ignoreLastCallback: true, ignoreAssignmentVariable: [] }],
     "promise/catch-or-return": "error",
@@ -272,10 +273,7 @@ export default defineConfig({
     ],
     "typescript/consistent-type-exports": "error",
     "typescript/no-import-type-side-effects": "error",
-    "import/no-cycle": [
-      "error",
-      { ignoreTypes: false, ignoreExternal: true, allowUnsafeDynamicCyclicDependency: false },
-    ],
+    "import/no-cycle": ["error", { ignoreTypes: false }],
     "import/no-self-import": "error",
     "import/no-duplicates": ["error", { preferInline: true }],
     "import/no-mutable-exports": "error",
@@ -291,6 +289,15 @@ export default defineConfig({
     "no-sequences": "error",
     "no-multi-assign": "error",
     "no-else-return": "error",
+    "no-useless-assignment": "error",
+    "no-case-declarations": "error",
+    "guard-for-in": "error",
+    "no-prototype-builtins": "error",
+    "prefer-object-has-own": "error",
+    radix: "error",
+    "oxc/bad-bitwise-operator": "error",
+    "no-self-compare": "error",
+    "unicorn/prefer-node-protocol": "error",
     "no-eval": "error",
     "no-implied-eval": "error",
     "no-new-func": "error",
@@ -304,6 +311,7 @@ export default defineConfig({
       { checkArguments: false, checkArrowFunctionBody: false },
     ],
     "unicorn/no-abusive-eslint-disable": "error",
+    "oxc/no-async-endpoint-handlers": "off",
     "require-await": "off",
     "typescript/require-await": "off",
     "typescript/consistent-return": "off",
@@ -318,9 +326,14 @@ export default defineConfig({
         "**/*.test.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.spec.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/test/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/tests/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/test-support/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/test-fixtures/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/*.test-fixtures.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/*.test-support.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-d.{ts,mts,cts}",
-        "test/fixtures/**/*.mjs",
-        "test/helpers/**/*.mjs",
+        "**/*.spec-d.{ts,mts,cts}",
       ],
       rules: {
         "typescript/no-unnecessary-condition": [
@@ -343,7 +356,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["**/*.test-d.{ts,mts,cts}"],
+      files: ["**/*.test-d.{ts,mts,cts}", "**/*.spec-d.{ts,mts,cts}"],
       rules: {
         "typescript/ban-ts-comment": [
           "error",
@@ -355,10 +368,6 @@ export default defineConfig({
             minimumDescriptionLength: 10,
           },
         ],
-        complexity: ["error", { max: 15, variant: "modified" }],
-        "max-depth": ["error", { max: 4 }],
-        "max-params": ["error", { max: 6 }],
-        "max-lines": "off",
       },
     },
     {
