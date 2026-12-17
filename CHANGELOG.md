@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.38 - 2026-12-17
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Use import.meta.main for the lint checker and refresh workflow action pins (#100) ([5dc5486](https://github.com/fitchmultz/pi-zai-mcp/commit/5dc5486749e9e83e7dddfd99a4c8c97ca072281c))
+
+### What's Changed
+
+- Use import.meta.main for the lint checker and refresh workflow action pins by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/100
+- Adopt strict Oxlint and Oxfmt v6 and upgrade the MCP client by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/101
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.37...v0.2.38
+
 ## 0.2.37 - 2026-12-16
 
 <!-- npm-release:unreleased:start -->
