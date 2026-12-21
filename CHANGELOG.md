@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.39 - 2026-12-21
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- fix(vision): preserve literal @-prefixed file paths (#102) ([5510822](https://github.com/fitchmultz/pi-zai-mcp/commit/5510822515a2b6bb1008bb21985e3163e46372c4))
+
+### What's Changed
+
+- fix(vision): preserve literal @-prefixed file paths by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/102
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.38...v0.2.39
+
 ## 0.2.38 - 2026-12-17
 
 <!-- npm-release:unreleased:start -->
