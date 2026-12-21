@@ -1,6 +1,7 @@
 import { highlightCode, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -244,17 +245,32 @@ export function zreadArgs(params: Readonly<Record<string, unknown>>): Record<str
   throw new Error(`Unsupported Zread action '${action}'.`);
 }
 
-function visionSource(value: string, cwd: string): string {
-  const source = value.startsWith("@") ? value.slice(1) : value;
+function isHttpUrl(value: string): boolean {
   try {
-    const url = new URL(source);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      return source;
-    }
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
   } catch {
-    // Non-URL sources are file paths in the current tool execution directory.
+    return false;
   }
-  return resolve(cwd, source);
+}
+
+function visionSource(value: string, cwd: string): string {
+  if (isHttpUrl(value)) {
+    return value;
+  }
+  const literal = resolve(cwd, value);
+  if (!value.startsWith("@") || existsSync(literal)) {
+    return literal;
+  }
+  const stripped = value.slice(1);
+  if (stripped.length === 0) {
+    return literal;
+  }
+  if (isHttpUrl(stripped)) {
+    return stripped;
+  }
+  const fallback = resolve(cwd, stripped);
+  return existsSync(fallback) ? fallback : literal;
 }
 
 export function visionArgs(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { watch } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { getActiveServers } from "../src/runtime-state.ts";
@@ -99,9 +99,16 @@ await test("real offline vision child drains high-volume stderr, isolates creden
     SERVER_NAME: "fixture-flood-stderr",
   });
   const image = join(fixture.root, "image.png");
+  const literalBytes = Buffer.concat([TINY_PNG, Buffer.from("literal-at")]);
   const videoBytes = Buffer.from("synthetic offline media bytes");
   await Promise.all([
+    mkdir(join(fixture.root, "@captures"), { recursive: true }),
+    mkdir(join(fixture.root, "captures"), { recursive: true }),
+  ]);
+  await Promise.all([
     writeFile(image, TINY_PNG),
+    writeFile(join(fixture.root, "@captures/error.png"), literalBytes),
+    writeFile(join(fixture.root, "captures/error.png"), TINY_PNG),
     writeFile(join(fixture.root, "clip.mp4"), videoBytes),
   ]);
 
@@ -135,6 +142,17 @@ await test("real offline vision child drains high-volume stderr, isolates creden
   assert.equal(receipt.logPath, fixture.logPath);
   const imageDataUrl = `data:image/png;base64,${TINY_PNG.toString("base64")}`;
   assert.deepEqual(receipt.sources, [imageDataUrl]);
+
+  const literal = await invokeTool(session, "z_ai_vision", {
+    action: "analyze_image",
+    image_source: "@captures/error.png",
+    prompt: "Preserve literal @-prefixed directory",
+  });
+  const literalReceipt = /** @type {unknown} */ (JSON.parse(textContent(literal)));
+  assert.ok(isRecord(literalReceipt));
+  assert.deepEqual(literalReceipt.sources, [
+    `data:image/png;base64,${literalBytes.toString("base64")}`,
+  ]);
 
   const diff = await invokeTool(session, "z_ai_vision", {
     action: "ui_diff_check",
