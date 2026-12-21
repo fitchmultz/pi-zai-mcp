@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
@@ -200,6 +200,25 @@ await test("argument builders shape search, zread, and vision inputs and reject 
     visionArgs({ action: "analyze_image", image_source: "@captures/error.png", prompt: "p" }, cwd),
     { image_source: join(cwd, "@captures/error.png"), prompt: "p" },
   );
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const lockedDir = join(cwd, "@locked");
+    await mkdir(lockedDir, { recursive: true });
+    await mkdir(join(cwd, "locked"), { recursive: true });
+    await writeFile(join(cwd, "locked/error.png"), "unrelated");
+    await chmod(lockedDir, 0o000);
+    try {
+      assert.throws(
+        () =>
+          visionArgs(
+            { action: "analyze_image", image_source: "@locked/error.png", prompt: "p" },
+            cwd,
+          ),
+        /EACCES/,
+      );
+    } finally {
+      await chmod(lockedDir, 0o700);
+    }
+  }
   assert.deepEqual(
     visionArgs({ action: "analyze_image", image_source: "@screenshots/app.png", prompt: "p" }, cwd),
     { image_source: join(cwd, "screenshots/app.png"), prompt: "p" },

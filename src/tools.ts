@@ -1,7 +1,7 @@
 import { highlightCode, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { resolve } from "node:path";
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -259,7 +259,7 @@ function visionSource(value: string, cwd: string): string {
     return value;
   }
   const literal = resolve(cwd, value);
-  if (!value.startsWith("@") || existsSync(literal)) {
+  if (!value.startsWith("@") || statSync(literal, { throwIfNoEntry: false }) !== undefined) {
     return literal;
   }
   const stripped = value.slice(1);
@@ -270,7 +270,7 @@ function visionSource(value: string, cwd: string): string {
     return stripped;
   }
   const fallback = resolve(cwd, stripped);
-  return existsSync(fallback) ? fallback : literal;
+  return statSync(fallback, { throwIfNoEntry: false }) !== undefined ? fallback : literal;
 }
 
 export function visionArgs(
