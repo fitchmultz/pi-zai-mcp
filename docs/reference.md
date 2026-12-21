@@ -61,7 +61,7 @@ Use Pi's `/login` command or set one of the API key variables below. For China, 
 
 - `action` (required) — `ui_to_artifact`, `extract_text_from_screenshot`, `diagnose_error_screenshot`, `understand_technical_diagram`, `analyze_data_visualization`, `ui_diff_check`, `analyze_image`, or `analyze_video`.
 - `prompt` (required) — analysis instructions.
-- Source fields (accept leading `@`, resolve relative paths against per-call `ctx.cwd`, or pass `http(s)://` URLs):
+- Source fields (resolve relative paths against per-call `ctx.cwd`, or pass `http(s)://` URLs; existing literal `@`-prefixed paths are preserved, and a leading `@` is stripped only as a fallback when the stripped path exists or is an `http(s)://` URL):
   - `image_source` — required for single-image actions (local JPG/JPEG/PNG `<= 5 MiB`).
   - `expected_image_source` + `actual_image_source` — required for `ui_diff_check`.
   - `video_source` — required for `analyze_video` (local MP4/MOV/M4V `<= 8 MiB`).

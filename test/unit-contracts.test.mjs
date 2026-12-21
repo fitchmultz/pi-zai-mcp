@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
@@ -161,7 +161,7 @@ await test("split entrypoints declare self-identifying prompt guidance and route
   assert.match(stdoutChunks.join(""), /Z\.ai Web Search/);
 });
 
-await test("argument builders shape search, zread, and vision inputs and reject unknown actions", () => {
+await test("argument builders shape search, zread, and vision inputs and reject unknown actions", async (t) => {
   assert.deepEqual(searchArgs({ query: "current pi docs", content_size: "medium" }), {
     search_query: "current pi docs",
     search_domain_filter: undefined,
@@ -180,11 +180,57 @@ await test("argument builders shape search, zread, and vision inputs and reject 
     /Unsupported Zread action 'unknown'\./,
   );
 
-  const cwd = tmpdir();
+  const cwd = await mkdtemp(join(tmpdir(), "zai-mcp-vision-paths-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await Promise.all([
+    mkdir(join(cwd, "@captures"), { recursive: true }),
+    mkdir(join(cwd, "captures"), { recursive: true }),
+    mkdir(join(cwd, "screenshots"), { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(join(cwd, "@captures/error.png"), "literal"),
+    writeFile(join(cwd, "captures/error.png"), "stripped"),
+    writeFile(join(cwd, "screenshots/app.png"), "legacy"),
+    writeFile(join(cwd, "expected.png"), "expected"),
+    writeFile(join(cwd, "actual.png"), "actual"),
+    writeFile(join(cwd, "demo.mp4"), "video"),
+  ]);
+
+  assert.deepEqual(
+    visionArgs({ action: "analyze_image", image_source: "@captures/error.png", prompt: "p" }, cwd),
+    { image_source: join(cwd, "@captures/error.png"), prompt: "p" },
+  );
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const lockedDir = join(cwd, "@locked");
+    await mkdir(lockedDir, { recursive: true });
+    await mkdir(join(cwd, "locked"), { recursive: true });
+    await writeFile(join(cwd, "locked/error.png"), "unrelated");
+    await chmod(lockedDir, 0o000);
+    try {
+      assert.throws(
+        () =>
+          visionArgs(
+            { action: "analyze_image", image_source: "@locked/error.png", prompt: "p" },
+            cwd,
+          ),
+        /EACCES/,
+      );
+    } finally {
+      await chmod(lockedDir, 0o700);
+    }
+  }
   assert.deepEqual(
     visionArgs({ action: "analyze_image", image_source: "@screenshots/app.png", prompt: "p" }, cwd),
     { image_source: join(cwd, "screenshots/app.png"), prompt: "p" },
   );
+  assert.deepEqual(
+    visionArgs({ action: "analyze_image", image_source: "@missing/error.png", prompt: "p" }, cwd),
+    { image_source: join(cwd, "@missing/error.png"), prompt: "p" },
+  );
+  assert.deepEqual(visionArgs({ action: "analyze_image", image_source: "@", prompt: "p" }, cwd), {
+    image_source: join(cwd, "@"),
+    prompt: "p",
+  });
   assert.deepEqual(
     visionArgs(
       {
@@ -215,6 +261,20 @@ await test("argument builders shape search, zread, and vision inputs and reject 
       cwd,
     ),
     { image_source: "HTTPS://public.example.invalid/fixture.png", prompt: "preserve url" },
+  );
+  assert.deepEqual(
+    visionArgs(
+      {
+        action: "analyze_image",
+        image_source: "@HTTPS://public.example.invalid/fixture.png",
+        prompt: "preserve legacy prefixed url",
+      },
+      cwd,
+    ),
+    {
+      image_source: "HTTPS://public.example.invalid/fixture.png",
+      prompt: "preserve legacy prefixed url",
+    },
   );
   assert.throws(
     () => visionArgs({ action: "bogus_action", prompt: "no image_source needed to fail" }, cwd),
