@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.40 - 2026-12-25
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Sync Pi development dependencies to 1.11.0 (PIF-421) (#103) ([a68d9e8](https://github.com/fitchmultz/pi-zai-mcp/commit/a68d9e8ea703906ac3b38213a5d602ad4149e450))
+
+### What's Changed
+
+- Sync Pi development dependencies to 1.11.0 (PIF-421) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/103
+- docs(glm-setup): update text coding example to zai/glm-5.4 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/104
+- docs: align GLM setup guide with Pi 1.11.0 zai catalog by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/105
+- chore: bump Pi development dependencies to 1.12.0 (PIF-447) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/106
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.39...v0.2.40
+
 ## 0.2.39 - 2026-12-21
 
 <!-- npm-release:unreleased:start -->
