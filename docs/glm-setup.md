@@ -6,7 +6,7 @@ Pi owns coding-model selection, reasoning, streaming, and history; `pi-zai-mcp` 
 
 ## Recommended Pi setup
 
-Authenticate via `/login` → ZAI or `ZAI_API_KEY`, then select `zai/glm-5.4` (text coding) or `zai/glm-5.3-flash` (multimodal image input + lower-latency coding):
+Authenticate via `/login` → ZAI or `ZAI_API_KEY`, then select `zai/glm-5.4` (flagship coding, text and image input) or `zai/glm-5.3-flash` (lower-latency coding, text and image input):
 
 ```bash
 pi --model zai/glm-5.4 --thinking max
@@ -23,8 +23,7 @@ To set per-model default thinking in `settings.json`:
 {
   "modelThinkingLevels": {
     "zai/glm-5.4": "max",
-    "zai/glm-5.3-flash": "max",
-    "zai/glm-5.3-highspeed": "max"
+    "zai/glm-5.3-flash": "max"
   }
 }
 ```
