@@ -53,7 +53,7 @@ Run with an empty HOME/agent profile. `npm run check` (`check:compat`) exercises
 
 After adding overrides to an existing Pi npm root, reinstall `pi-zai-mcp` there and verify with `npm ls @z_ai/mcp-server @modelcontextprotocol/sdk zod && npm audit --omit=dev`.
 
-The extension uses the [MCP v2 client](https://ts.sdk.modelcontextprotocol.io/v2/migration/upgrade-to-v2) with the default `initialize` handshake. The v1 SDK remains a development dependency for the vendor-compatible test server and wire schemas. Keep `cross-spawn` on the supported 7.x line while MCP and Pi import its default export, removed in v8. The root `semver` override fixes [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) until Pi updates its development host dependency.
+The extension uses the [MCP v2 client](https://ts.sdk.modelcontextprotocol.io/v2/migration/upgrade-to-v2) with the default `initialize` handshake. The v1 SDK remains a development dependency for the vendor-compatible test server and wire schemas. Keep `cross-spawn` on the supported 7.x line while MCP and Pi import its default export, removed in v8.
 
 ## Strict Oxlint and Oxfmt
 
