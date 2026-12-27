@@ -20,7 +20,16 @@ import { CredentialFormatError, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 const RUNNING_CANCELLATION_MESSAGE = "Tool call was cancelled while running Z.AI MCP.";
-const latestOutcome = new WeakMap<ManagedServer, symbol>();
+let nextCall = 0n;
+const latestOutcome = new WeakMap<ManagedServer, bigint>();
+
+// Formatting can finish out of order. Only completed, non-cancelled calls advance status.
+function recordOutcome(owner: ManagedServer, token: bigint, error?: string): void {
+  if (token > (latestOutcome.get(owner) ?? 0n)) {
+    latestOutcome.set(owner, token);
+    owner.lastError = error;
+  }
+}
 
 function signalAborted(signal: AbortSignal): boolean {
   return signal.aborted;
@@ -28,7 +37,7 @@ function signalAborted(signal: AbortSignal): boolean {
 
 async function boundCallError(
   owner: ManagedServer,
-  token: symbol,
+  token: bigint,
   error: unknown,
   callSignal: AbortSignal,
 ): Promise<never> {
@@ -51,16 +60,14 @@ async function boundCallError(
   if (signalAborted(callSignal)) {
     throw new Error(RUNNING_CANCELLATION_MESSAGE);
   }
-  if (latestOutcome.get(owner) === token) {
-    owner.lastError = bounded.message;
-  }
+  recordOutcome(owner, token, bounded.message);
   throw bounded;
 }
 
 async function formatCuratedResult(
   owner: ManagedServer,
   toolName: string,
-  token: symbol,
+  token: bigint,
   result: unknown,
   callSignal: AbortSignal,
 ): Promise<AgentToolResult<CuratedDetails>> {
@@ -69,9 +76,7 @@ async function formatCuratedResult(
     const text = summarizeMcpResult(result);
     const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
     callSignal.throwIfAborted();
-    if (latestOutcome.get(owner) === token) {
-      owner.lastError = undefined;
-    }
+    recordOutcome(owner, token);
     return {
       content: [{ type: "text", text: truncated.content }],
       structuredContent: {
@@ -110,7 +115,7 @@ async function executeCuratedTool({
       ? `Waiting for another ${owner.label} call to finish...`
       : `Starting ${owner.label} ${toolName}...`,
   );
-  const token = Symbol();
+  const token = ++nextCall;
   const { result, callSignal } = await runExclusive(owner, signal, async (activeSignal) => {
     try {
       const response = await callMcpTool(
@@ -123,13 +128,8 @@ async function executeCuratedTool({
           `Z.AI MCP ${owner.id}/${toolName} failed:\n${summarizeMcpResult(response)}`,
         );
       }
-      latestOutcome.set(owner, token);
       return { result: response, callSignal: activeSignal };
     } catch (error) {
-      // Publish failures before the next queued call can start. Cancellation isn't an outcome.
-      if (!activeSignal.aborted) {
-        latestOutcome.set(owner, token);
-      }
       return boundCallError(owner, token, error, activeSignal);
     }
   });

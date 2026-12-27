@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
   access,
   chmod,
   mkdir,
@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -700,6 +701,53 @@ await test("cancelling the next running call preserves the preceding service fai
   const { lastError } = await readServerStatus(session, notifications);
   assert.ok(typeof lastError === "string");
   assert.match(lastError, /Owned service failure/);
+});
+
+await test("cancellation during error bounding cannot suppress an earlier successful spill", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session, notifications } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "fixture-error" }),
+    /Owned service failure/,
+  );
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  const controller = new AbortController();
+  owner.redact = (text) => {
+    if (text.includes("private MCP error")) {
+      controller.abort();
+    }
+    return redact(text);
+  };
+  process.env.TMPDIR = fixture.root;
+  /** @type {PromiseWithResolvers<void>} */
+  const resume = Promise.withResolvers();
+  const makeTemp = fs.mkdtemp;
+  const delayed = t.mock.method(fs, "mkdtemp", async (/** @type {string} */ prefix) => {
+    await resume.promise;
+    return makeTemp(prefix);
+  });
+  syncBuiltinESMExports();
+  const success = invokeTool(session, "z_ai_search", { query: "spill-result" });
+  try {
+    await assert.rejects(
+      invokeTool(session, "z_ai_search", { query: "large-error" }, controller.signal),
+      /cancelled/,
+    );
+    assert.equal(delayed.mock.callCount(), 1);
+  } finally {
+    delayed.mock.restore();
+    syncBuiltinESMExports();
+    resume.resolve();
+    await success;
+  }
+  assert.equal((await readServerStatus(session, notifications)).lastError, undefined);
 });
 
 await test("closed and expired HTTP MCP sessions recover only on the next explicit call without replay", async (t) => {
