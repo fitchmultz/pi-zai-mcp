@@ -648,6 +648,33 @@ await test("cancellation or shutdown while formatting a large result or error le
   }
 });
 
+await test("result formatting runs after the per-server call lock is released", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await invokeTool(session, "z_ai_search", { query: "connect" });
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  let formattingObserved = false;
+  /** @type {Promise<void> | undefined} */
+  let queueDuringFormatting;
+  owner.redact = (text) => {
+    if (text.includes("private")) {
+      formattingObserved = true;
+      queueDuringFormatting = owner.callQueue;
+    }
+    return redact(text);
+  };
+  await invokeTool(session, "z_ai_search", { query: "spill-result" });
+  assert.equal(formattingObserved, true);
+  assert.equal(queueDuringFormatting, undefined);
+});
+
 await test("closed and expired HTTP MCP sessions recover only on the next explicit call without replay", async (t) => {
   const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
   const http = await startHttpMcpFixture(t);

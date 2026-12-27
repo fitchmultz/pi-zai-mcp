@@ -19,6 +19,88 @@ import { ALL_SERVER_IDS, createServer, type ManagedServer, type ServerId } from 
 import { CredentialFormatError, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
+const RUNNING_CANCELLATION_MESSAGE = "Tool call was cancelled while running Z.AI MCP.";
+const latestCallSequence = new WeakMap<ManagedServer, number>();
+const nextCallSequence = new WeakMap<ManagedServer, number>();
+
+function reserveCallSequence(owner: ManagedServer): number {
+  const sequence = (nextCallSequence.get(owner) ?? 0) + 1;
+  nextCallSequence.set(owner, sequence);
+  latestCallSequence.set(owner, sequence);
+  return sequence;
+}
+
+function isLatestCallSequence(owner: ManagedServer, sequence: number): boolean {
+  return latestCallSequence.get(owner) === sequence;
+}
+
+function signalAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+async function boundCallError(
+  owner: ManagedServer,
+  sequence: number | undefined,
+  error: unknown,
+  callSignal: AbortSignal,
+): Promise<never> {
+  if (signalAborted(callSignal)) {
+    throw new Error(RUNNING_CANCELLATION_MESSAGE);
+  }
+  let bounded: Error;
+  try {
+    bounded = await boundError(
+      error,
+      error instanceof CredentialFormatError ? undefined : owner.redact,
+      callSignal,
+    );
+  } catch (cause) {
+    if (signalAborted(callSignal)) {
+      throw new Error(RUNNING_CANCELLATION_MESSAGE, { cause });
+    }
+    throw cause;
+  }
+  if (signalAborted(callSignal)) {
+    throw new Error(RUNNING_CANCELLATION_MESSAGE);
+  }
+  if (sequence !== undefined && isLatestCallSequence(owner, sequence)) {
+    owner.lastError = bounded.message;
+  }
+  throw bounded;
+}
+
+async function formatCuratedResult(
+  owner: ManagedServer,
+  toolName: string,
+  sequence: number | undefined,
+  result: unknown,
+  callSignal: AbortSignal,
+): Promise<AgentToolResult<CuratedDetails>> {
+  try {
+    callSignal.throwIfAborted();
+    const text = summarizeMcpResult(result);
+    if (isRecord(result) && result.isError === true) {
+      throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
+    }
+    const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
+    callSignal.throwIfAborted();
+    if (sequence !== undefined && isLatestCallSequence(owner, sequence)) {
+      owner.lastError = undefined;
+    }
+    return {
+      content: [{ type: "text", text: truncated.content }],
+      structuredContent: {
+        server: owner.id,
+        tool: toolName,
+        text: truncated.content,
+        ...truncated.details,
+      },
+      details: { server: owner.id, tool: toolName, truncated: truncated.details },
+    };
+  } catch (error) {
+    return boundCallError(owner, sequence, error, callSignal);
+  }
+}
 
 function cleanArgs(args: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).filter((entry) => entry[1] !== undefined));
@@ -43,39 +125,29 @@ async function executeCuratedTool({
       ? `Waiting for another ${owner.label} call to finish...`
       : `Starting ${owner.label} ${toolName}...`,
   );
-  return runExclusive(owner, signal, async (callSignal) => {
-    try {
-      const result = await callMcpTool(
-        { server: owner, toolName, args: cleanArgs(args), registry, signal: callSignal },
+  let callSignal: AbortSignal | undefined;
+  let callSequence: number | undefined;
+  let result: Awaited<ReturnType<typeof callMcpTool>>;
+  try {
+    result = await runExclusive(owner, signal, async (exclusiveSignal) => {
+      callSignal = exclusiveSignal;
+      callSequence = reserveCallSequence(owner);
+      return callMcpTool(
+        { server: owner, toolName, args: cleanArgs(args), registry, signal: exclusiveSignal },
         (progress) => update(owner.redact?.(progress) ?? progress),
       );
-      callSignal.throwIfAborted();
-      const text = summarizeMcpResult(result);
-      if (isRecord(result) && result.isError === true) {
-        throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
-      }
-      const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
-      owner.lastError = undefined;
-      return {
-        content: [{ type: "text", text: truncated.content }],
-        structuredContent: {
-          server: owner.id,
-          tool: toolName,
-          text: truncated.content,
-          ...truncated.details,
-        },
-        details: { server: owner.id, tool: toolName, truncated: truncated.details },
-      };
-    } catch (error) {
-      const bounded = await boundError(
-        error,
-        error instanceof CredentialFormatError ? undefined : owner.redact,
-        callSignal,
-      );
-      owner.lastError = bounded.message;
-      throw bounded;
+    });
+  } catch (error) {
+    if (callSignal === undefined) {
+      throw error;
     }
-  });
+    return boundCallError(owner, callSequence, error, callSignal);
+  }
+  const activeSignal = callSignal;
+  if (activeSignal === undefined) {
+    throw new Error("Z.AI MCP tool call did not start.");
+  }
+  return formatCuratedResult(owner, toolName, callSequence, result, activeSignal);
 }
 
 const REGISTRARS = {

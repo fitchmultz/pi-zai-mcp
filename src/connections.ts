@@ -1,11 +1,6 @@
-import {
-  Client,
-  SdkError,
-  SdkErrorCode,
-  SdkHttpError,
-  StreamableHTTPClientTransport,
-} from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type * as McpClient from "@modelcontextprotocol/client";
+import type * as McpStdio from "@modelcontextprotocol/client/stdio";
 import { createRequire } from "node:module";
 import { createCredentialRedactor, getServiceAuth } from "./auth.ts";
 import {
@@ -25,6 +20,35 @@ if (!isRecord(packageJson) || typeof packageJson.version !== "string") {
 const EXTENSION_VERSION = packageJson.version;
 const DEFAULT_TIMEOUT_MS = 300_000;
 const SHUTDOWN_TIMEOUT_MS = 1_000;
+
+type McpClientModule = typeof McpClient;
+type McpStdioModule = typeof McpStdio;
+
+let mcpClientModulePromise: Promise<McpClientModule> | undefined;
+let mcpClientModule: McpClientModule | undefined;
+let mcpStdioModulePromise: Promise<McpStdioModule> | undefined;
+
+function loadMcpClientModule(): Promise<McpClientModule> {
+  mcpClientModulePromise ??= import("@modelcontextprotocol/client").then((module) => {
+    mcpClientModule = module;
+    return module;
+  });
+  return mcpClientModulePromise;
+}
+
+function loadMcpStdioModule(): Promise<McpStdioModule> {
+  mcpStdioModulePromise ??= import("@modelcontextprotocol/client/stdio");
+  return mcpStdioModulePromise;
+}
+
+function isStreamableHttpTransport(
+  transport: Connection["transport"],
+): transport is StreamableHTTPClientTransport {
+  return (
+    mcpClientModule !== undefined &&
+    transport instanceof mcpClientModule.StreamableHTTPClientTransport
+  );
+}
 
 function configuredTimeoutMs(): number {
   const raw = process.env.Z_AI_MCP_TIMEOUT_MS;
@@ -75,7 +99,7 @@ function ownConnection(connection: PreparedConnection): Connection {
   let closing: Promise<void> | undefined;
   const close = (terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS) => {
     closing ??= (async () => {
-      if (transport instanceof StreamableHTTPClientTransport) {
+      if (isStreamableHttpTransport(transport)) {
         return closeHttp(
           transport,
           terminateTimeoutMs,
@@ -151,7 +175,9 @@ export async function connectWith(
   const initialize = async () => {
     await owner.disconnectPromise;
     throwIfAborted(combinedSignal, abortMessage());
-    connection = ownConnection(await createConnection(combinedSignal));
+    const prepared = await createConnection(combinedSignal);
+    await loadMcpClientModule();
+    connection = ownConnection(prepared);
     // Credential providers may finish after the caller has already timed out.
     if (combinedSignal.aborted) {
       await connection.close();
@@ -203,6 +229,7 @@ async function connect(
   registry: Registry,
   signal: AbortSignal,
 ): Promise<Client> {
+  const clientModule = await loadMcpClientModule();
   return connectWith(owner, signal, async (connectSignal) => {
     const { redact, remember } = createCredentialRedactor();
     owner.redact = redact;
@@ -212,17 +239,18 @@ async function connect(
         "Missing Z.ai API key. Set Z_AI_API_KEY/ZAI_API_KEY/ZAI_CODING_CN_API_KEY or run pi /login for the zai or zai-coding-cn provider.",
       );
     }
-    const client = new Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
+    const client = new clientModule.Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
     if (owner.kind === "http") {
       const url = new URL(httpServerUrl(owner.id, auth.platform));
       const requestInit = { headers: { Authorization: `Bearer ${auth.key}` } };
       return {
         client,
-        transport: new StreamableHTTPClientTransport(url, { requestInit }),
+        transport: new clientModule.StreamableHTTPClientTransport(url, { requestInit }),
         resumeSession: (sessionId) =>
-          new StreamableHTTPClientTransport(url, { requestInit, sessionId }),
+          new clientModule.StreamableHTTPClientTransport(url, { requestInit, sessionId }),
       };
     }
+    const { StdioClientTransport } = await loadMcpStdioModule();
     const configuredMode = owner.env.Z_AI_MODE;
     const env: Record<string, string> = {
       ...owner.env,
@@ -325,10 +353,9 @@ export async function callMcpTool(
     throw new Error("Z.AI MCP connection closed before the call started.");
   }
   onProgress?.(`Calling ${owner.label} ${toolName}...`);
-  const sessionId =
-    connection.transport instanceof StreamableHTTPClientTransport
-      ? connection.transport.sessionId
-      : undefined;
+  const sessionId = isStreamableHttpTransport(connection.transport)
+    ? connection.transport.sessionId
+    : undefined;
   try {
     return await connection.client.callTool(
       { name: toolName, arguments: args },
@@ -359,8 +386,13 @@ function shouldDisconnect(
 ): boolean {
   return (
     signal.aborted ||
-    (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) ||
-    (sessionId !== undefined && error instanceof SdkHttpError && error.data.status === 404)
+    (mcpClientModule !== undefined &&
+      error instanceof mcpClientModule.SdkError &&
+      error.code === mcpClientModule.SdkErrorCode.RequestTimeout) ||
+    (sessionId !== undefined &&
+      mcpClientModule !== undefined &&
+      error instanceof mcpClientModule.SdkHttpError &&
+      error.data.status === 404)
   );
 }
 
