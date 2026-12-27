@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { InMemoryModelsStore, validateToolArguments } from "@earendil-works/pi-ai";
 import {
   DefaultResourceLoader,
@@ -114,12 +115,13 @@ async function startHttpMcpFixture(t) {
   /** @type {string[]} */
   const urls = [];
   let initializations = 0;
-  let terminations = 0;
+  /** @type {FixtureRequest["headers"][]} */
+  const deletions = [];
 
   /** @param {FixtureRequest} req @param {FixtureResponse} res */
   async function handle(req, res) {
     if (req.method === "DELETE") {
-      terminations += 1;
+      deletions.push(req.headers);
       res.writeHead(200).end();
       return;
     }
@@ -237,7 +239,13 @@ async function startHttpMcpFixture(t) {
       server.close(resolve);
     });
   });
-  return { calls, urls, initializations: () => initializations, terminations: () => terminations };
+  return {
+    calls,
+    urls,
+    deletions,
+    initializations: () => initializations,
+    terminations: () => deletions.length,
+  };
 }
 
 /** @param {string} agentDir */
@@ -551,7 +559,7 @@ await test("handshake failures and request timeouts retire the remote session wi
     /** @type {PromiseWithResolvers<undefined>} */
     const auth = Promise.withResolvers();
     const { modelRegistry } = session.extensionRunner.createContext();
-    subtest.mock.method(modelRegistry, "getProviderAuth", () => auth.promise);
+    const lookup = subtest.mock.method(modelRegistry, "getProviderAuth", () => auth.promise);
     try {
       await assert.rejects(
         invokeTool(session, "z_ai_search", { query: "auth" }, AbortSignal.timeout(4_000)),
@@ -561,6 +569,12 @@ await test("handshake failures and request timeouts retire the remote session wi
     } finally {
       auth.resolve(undefined);
     }
+    // Drain the late resolution and any fallback lookup it starts before restoring the mock.
+    await setImmediate();
+    assert.deepEqual(
+      lookup.mock.calls.map((call) => call.arguments[0]),
+      ["zai"],
+    );
   });
   await t.test("rejected notification", async () => {
     process.env.Z_AI_API_KEY = "synthetic-failed-notification";
@@ -569,6 +583,10 @@ await test("handshake failures and request timeouts retire the remote session wi
       /Fixture refused initialized notification/,
     );
     assert.equal(http.terminations(), 1);
+    const [headers] = http.deletions;
+    assert.equal(headers?.authorization, "Bearer synthetic-failed-notification");
+    assert.equal(headers["mcp-session-id"], "fixture-session-1");
+    assert.equal(typeof headers["mcp-protocol-version"], "string");
   });
   await t.test("stalled notification", async () => {
     const before = http.terminations();

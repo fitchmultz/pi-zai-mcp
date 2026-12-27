@@ -120,9 +120,19 @@ export function hasApiKeySource(registry: Registry): boolean {
   );
 }
 
+async function providerApiKey(registry: Registry, id: string): Promise<string | undefined> {
+  try {
+    return (await registry.getProviderAuth(id))?.auth.apiKey;
+  } catch {
+    // The resolver may fail before we know the credential it would have returned.
+    throw new Error("Failed to resolve the Z.AI API key from Pi provider authentication.");
+  }
+}
+
 export async function getServiceAuth(
   registry: Registry,
   remember?: (raw: string) => void,
+  signal?: AbortSignal,
 ): Promise<ServiceAuth | undefined> {
   for (const [name, platform] of ENV_KEYS) {
     const raw = process.env[name];
@@ -133,13 +143,8 @@ export async function getServiceAuth(
   }
   // Native auth owns templates, commands and refresh; the first key wins.
   for (const [id, platform] of zaiProviderCandidates(registry)) {
-    let raw: string | undefined;
-    try {
-      raw = (await registry.getProviderAuth(id))?.auth.apiKey;
-    } catch {
-      // The resolver may fail before we know the credential it would have returned.
-      throw new Error("Failed to resolve the Z.AI API key from Pi provider authentication.");
-    }
+    signal?.throwIfAborted();
+    const raw = await providerApiKey(registry, id);
     if (raw === undefined) {
       continue;
     }

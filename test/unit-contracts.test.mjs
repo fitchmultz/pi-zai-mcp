@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import zaiMcpReader from "../extensions/zai-mcp-reader.ts";
@@ -579,44 +580,41 @@ await test("connectWith and closeServer handle cancellation and bounded HTTP shu
   }
 
   {
-    let hangingCloseCalls = 0;
-    let rejectedCloseCalls = 0;
     let terminations = 0;
+    const hangingClient = new Client({ name: "fixture", version: "1" });
+    const rejectedClient = new Client({ name: "fixture", version: "1" });
     const hangingTransport = new StreamableHTTPClientTransport(
       new URL("https://fixture.invalid/mcp"),
-      { sessionId: "hanging" },
+      {
+        sessionId: "hanging",
+        fetch: async (_url, init) => {
+          assert.equal(init?.method, "DELETE");
+          terminations += 1;
+          await delay(1_000, undefined, { signal: init.signal ?? undefined });
+          return new Response();
+        },
+      },
     );
-    hangingTransport.terminateSession = () => {
-      terminations += 1;
-      return new Promise(() => {
-        /* Simulate a stalled HTTP DELETE. */
-      });
-    };
-    hangingTransport.close = () => {
-      hangingCloseCalls += 1;
-      return Promise.resolve();
-    };
     const rejectedTransport = new StreamableHTTPClientTransport(
       new URL("https://fixture.invalid/mcp"),
-      { sessionId: "rejected" },
+      {
+        sessionId: "rejected",
+        fetch: (_url, init) => {
+          assert.equal(init?.method, "DELETE");
+          terminations += 1;
+          return Promise.reject(new Error("delete failed"));
+        },
+      },
     );
-    rejectedTransport.terminateSession = () => {
-      terminations += 1;
-      return Promise.reject(new Error("delete failed"));
-    };
-    rejectedTransport.close = () => {
-      rejectedCloseCalls += 1;
-      return Promise.resolve();
-    };
     const hanging = createServer("search");
     const rejected = createServer("reader");
     await Promise.all([
       connectWith(hanging, undefined, () => ({
-        client: new Client({ name: "fixture", version: "1" }),
+        client: hangingClient,
         transport: hangingTransport,
       })),
       connectWith(rejected, undefined, () => ({
-        client: new Client({ name: "fixture", version: "1" }),
+        client: rejectedClient,
         transport: rejectedTransport,
       })),
     ]);
@@ -630,8 +628,8 @@ await test("connectWith and closeServer handle cancellation and bounded HTTP shu
     await Promise.all([closeServer(hanging, 20), closeServer(rejected, 20)]);
     assert.ok(Date.now() - started < 500);
     assert.equal(terminations, 2);
-    assert.equal(hangingCloseCalls, 1);
-    assert.equal(rejectedCloseCalls, 1);
+    assert.equal(hangingClient.transport, undefined);
+    assert.equal(rejectedClient.transport, undefined);
     assert.equal(hanging.connection, undefined);
     assert.equal(hanging.connectPromise, undefined);
     assert.equal(hanging.callQueue, undefined);

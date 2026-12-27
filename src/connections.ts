@@ -37,33 +37,61 @@ function configuredTimeoutMs(): number {
     : DEFAULT_TIMEOUT_MS;
 }
 
-function ownConnection(connection: Readonly<Pick<Connection, "client" | "transport">>): Connection {
-  const { client, transport } = connection;
+type PreparedConnection = Pick<Connection, "client" | "transport"> & {
+  readonly resumeSession?: (sessionId: string) => StreamableHTTPClientTransport;
+};
+
+async function closeHttp(
+  transport: StreamableHTTPClientTransport,
+  terminateTimeoutMs: number,
+  resumeSession?: PreparedConnection["resumeSession"],
+): Promise<void> {
+  const { sessionId, protocolVersion } = transport;
+  let active = transport;
+  // On handshake failure MCP 2.6 has already closed the transport and aborted its DELETE signal.
+  if (sessionId !== undefined && resumeSession !== undefined) {
+    active = resumeSession(sessionId);
+    if (protocolVersion !== undefined) {
+      active.setProtocolVersion(protocolVersion);
+    }
+    await active.start();
+  }
+  if (sessionId !== undefined) {
+    await withAbort(
+      active.terminateSession(),
+      AbortSignal.timeout(terminateTimeoutMs),
+      () => "",
+    ).catch(() => null);
+  }
+  await active.close().catch(() => null);
+}
+
+function ownConnection(connection: PreparedConnection): Connection {
+  const { client, transport, resumeSession } = connection;
   const ended = new Promise<void>((resolve) => {
     // oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: The MCP Client exposes onclose, not an EventTarget.
     client.onclose = resolve;
   });
-  const closeTransport = transport.close.bind(transport);
   let closing: Promise<void> | undefined;
   const close = (terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS) => {
     closing ??= (async () => {
-      if (transport instanceof StreamableHTTPClientTransport && transport.sessionId !== undefined) {
-        await settleWithin(transport.terminateSession(), terminateTimeoutMs);
+      if (transport instanceof StreamableHTTPClientTransport) {
+        return closeHttp(
+          transport,
+          terminateTimeoutMs,
+          client.transport === transport ? undefined : resumeSession,
+        );
       }
       // SDK initialize failure may already clear pid while its child is still closing.
-      const spawned = transport instanceof StdioClientTransport && client.transport === transport;
-      await closeTransport().catch(() => null);
+      const spawned = client.transport === transport;
+      await transport.close().catch(() => null);
       if (spawned) {
         await ended;
       }
     })();
     return closing;
   };
-  // MCP 2.6 closes HTTP itself on handshake failure. DELETE needs its still-live abort signal.
-  if (transport instanceof StreamableHTTPClientTransport) {
-    transport.close = close;
-  }
-  return { ...connection, close };
+  return { client, transport, close };
 }
 
 function invalidate(owner: ManagedServer, connection: Connection): void {
@@ -96,9 +124,7 @@ function serverSignal(owner: ManagedServer, signal: AbortSignal | undefined): Ab
 export async function connectWith(
   owner: ManagedServer,
   signal: AbortSignal | undefined,
-  createConnection: () =>
-    | Readonly<Pick<Connection, "client" | "transport">>
-    | Promise<Readonly<Pick<Connection, "client" | "transport">>>,
+  createConnection: (signal: AbortSignal) => PreparedConnection | Promise<PreparedConnection>,
 ): Promise<Client> {
   if (owner.closed === true) {
     throw new Error("Z.AI MCP connection owner has shut down.");
@@ -125,7 +151,7 @@ export async function connectWith(
   const initialize = async () => {
     await owner.disconnectPromise;
     throwIfAborted(combinedSignal, abortMessage());
-    connection = ownConnection(await createConnection());
+    connection = ownConnection(await createConnection(combinedSignal));
     // Credential providers may finish after the caller has already timed out.
     if (combinedSignal.aborted) {
       await connection.close();
@@ -177,10 +203,10 @@ async function connect(
   registry: Registry,
   signal: AbortSignal,
 ): Promise<Client> {
-  return connectWith(owner, signal, async () => {
+  return connectWith(owner, signal, async (connectSignal) => {
     const { redact, remember } = createCredentialRedactor();
     owner.redact = redact;
-    const auth = await getServiceAuth(registry, remember);
+    const auth = await getServiceAuth(registry, remember, connectSignal);
     if (auth === undefined) {
       throw new Error(
         "Missing Z.ai API key. Set Z_AI_API_KEY/ZAI_API_KEY/ZAI_CODING_CN_API_KEY or run pi /login for the zai or zai-coding-cn provider.",
@@ -188,14 +214,13 @@ async function connect(
     }
     const client = new Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
     if (owner.kind === "http") {
+      const url = new URL(httpServerUrl(owner.id, auth.platform));
+      const requestInit = { headers: { Authorization: `Bearer ${auth.key}` } };
       return {
         client,
-        transport: new StreamableHTTPClientTransport(
-          new URL(httpServerUrl(owner.id, auth.platform)),
-          {
-            requestInit: { headers: { Authorization: `Bearer ${auth.key}` } },
-          },
-        ),
+        transport: new StreamableHTTPClientTransport(url, { requestInit }),
+        resumeSession: (sessionId) =>
+          new StreamableHTTPClientTransport(url, { requestInit, sessionId }),
       };
     }
     const configuredMode = owner.env.Z_AI_MODE;
@@ -337,19 +362,6 @@ function shouldDisconnect(
     (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) ||
     (sessionId !== undefined && error instanceof SdkHttpError && error.data.status === 404)
   );
-}
-
-async function settleWithin(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    promise.catch(() => null),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs);
-    }),
-  ]);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-  }
 }
 
 export async function closeServer(
