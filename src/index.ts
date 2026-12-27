@@ -74,6 +74,9 @@ async function formatCuratedResult(
   try {
     callSignal.throwIfAborted();
     const text = summarizeMcpResult(result);
+    if (isRecord(result) && result.isError === true) {
+      throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
+    }
     const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
     callSignal.throwIfAborted();
     recordOutcome(owner, token);
@@ -115,25 +118,22 @@ async function executeCuratedTool({
       ? `Waiting for another ${owner.label} call to finish...`
       : `Starting ${owner.label} ${toolName}...`,
   );
-  const token = ++nextCall;
-  const { result, callSignal } = await runExclusive(owner, signal, async (activeSignal) => {
+  const call = await runExclusive(owner, signal, async (callSignal) => {
+    const token = ++nextCall;
     try {
-      const response = await callMcpTool(
-        { server: owner, toolName, args: cleanArgs(args), registry, signal: activeSignal },
+      const result = await callMcpTool(
+        { server: owner, toolName, args: cleanArgs(args), registry, signal: callSignal },
         (progress) => update(owner.redact?.(progress) ?? progress),
       );
-      activeSignal.throwIfAborted();
-      if (isRecord(response) && response.isError === true) {
-        throw new Error(
-          `Z.AI MCP ${owner.id}/${toolName} failed:\n${summarizeMcpResult(response)}`,
-        );
-      }
-      return { result: response, callSignal: activeSignal };
+      return { outcome: "result" as const, result, callSignal, token };
     } catch (error) {
-      return boundCallError(owner, token, error, activeSignal);
+      return { outcome: "error" as const, error, callSignal, token };
     }
   });
-  return formatCuratedResult(owner, toolName, token, result, callSignal);
+  if (call.outcome === "error") {
+    return boundCallError(owner, call.token, call.error, call.callSignal);
+  }
+  return formatCuratedResult(owner, toolName, call.token, call.result, call.callSignal);
 }
 
 const REGISTRARS = {

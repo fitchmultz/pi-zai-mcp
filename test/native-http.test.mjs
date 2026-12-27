@@ -649,7 +649,7 @@ await test("cancellation or shutdown while formatting a large result or error le
   }
 });
 
-await test("result formatting runs after the per-server call lock is released", async (t) => {
+await test("result and error formatting run after the per-server call lock is released", async (t) => {
   const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
   await startHttpMcpFixture(t);
   const { session } = await openBoundSession(t, {
@@ -661,19 +661,25 @@ await test("result formatting runs after the per-server call lock is released", 
   const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
   assert.ok(owner?.redact !== undefined);
   const { redact } = owner;
-  let formattingObserved = false;
-  /** @type {Promise<void> | undefined} */
-  let queueDuringFormatting;
+  /** @type {(Promise<void> | undefined)[]} */
+  const queuesDuringFormatting = [];
+  process.env.TMPDIR = fixture.root;
   owner.redact = (text) => {
     if (text.includes("private")) {
-      formattingObserved = true;
-      queueDuringFormatting = owner.callQueue;
+      queuesDuringFormatting.push(owner.callQueue);
     }
     return redact(text);
   };
   await invokeTool(session, "z_ai_search", { query: "spill-result" });
-  assert.equal(formattingObserved, true);
-  assert.equal(queueDuringFormatting, undefined);
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-error" }),
+    /MCP tool reported an error/,
+  );
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-http-error" }),
+    /output truncated/,
+  );
+  assert.deepEqual(queuesDuringFormatting, [undefined, undefined, undefined]);
 });
 
 await test("cancelling the next running call preserves the preceding service failure", async (t) => {
