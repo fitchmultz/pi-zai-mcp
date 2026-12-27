@@ -57,7 +57,9 @@ The extension uses the [MCP v2 client](https://ts.sdk.modelcontextprotocol.io/v2
 
 ## Strict Oxlint and Oxfmt
 
-Adopted [v6.0](https://fitchhub.com/standards/oxlint-oxfmt/v6.0.md). The root [NodeNext project](../tsconfig.json) checks the TypeScript sources and JavaScript with Node 24 declarations, the oldest supported major. [Oxlint](../oxlint.config.ts) keeps the Node plugin, readonly parameter checks, strict void returns, rejection checks, unknown string conversion and control-regex checks beyond the base profile. Test limits include helpers and fixtures. Await `node:test` registrations and nested tests; there are no safe-call exemptions. Only `*.test-d` and `*.spec-d` type tests may use a described `@ts-expect-error`.
+Adopted [Agentic Engineering Baseline v1.0](https://fitchhub.com/standards/agent-baseline/v1.0.md) and [Strict Oxlint and Oxfmt v6.0](https://fitchhub.com/standards/oxlint-oxfmt/v6.0.md). This package owns the Pi entrypoints in `extensions/`, the runtime and vision preload in `src/`, `scripts/`, `test/`, root tool configuration and `.github/workflows/`. Targets are official Pi and Fitch Pi on Apple Silicon macOS, Linux and Android/Termux. Windows is best effort without CI.
+
+The root [NodeNext project](../tsconfig.json) checks the TypeScript sources and JavaScript with Node 24 declarations, the oldest supported major. [Oxlint](../oxlint.config.ts) keeps the Node plugin, readonly parameter checks, strict void returns, rejection checks, unknown string conversion and control-regex checks beyond the base profile. Test limits include helpers and fixtures. Await `node:test` registrations and nested tests; there are no safe-call exemptions. Only `*.test-d` and `*.spec-d` type tests may use a described `@ts-expect-error`.
 
 [Adoption revision](https://github.com/fitchmultz/pi-zai-mcp/commit/bad2366a077179d5b407d16a3f54a41cad6f8f30): `npm ci --ignore-scripts` installed Oxlint 1.98.0, tsrs 7.1.0-rc.5, Oxfmt 0.83.0 and TypeScript 7.1.2 with npm 12.2.3. `npm run lint`, `format:check`, `typecheck` and `test:quality` passed. The [scope test](../test/quality-language.test.mjs) compared Git paths with `oxlint --debug=files .` and `tsc --listFilesOnly` and inspected `tsc --showConfig`: all 17 production files (15 TS, 2 JS) and 8 test-only JS files matched. Temporary unawaited imports from `src/output.ts` failed type-aware lint in an extension, a JS script and a test helper. The HTTP expiry, vision cancellation/timeout and shutdown tests passed against the new client.
 
@@ -65,13 +67,15 @@ That revision ships sources directly: no build, generation, starter templates, h
 
 ### Code quality exceptions
 
-The [comment checker](../scripts/check-lint-directives.mjs) requires a specific `-- QX-ID: reason` on a named next-line exception. The repository scan rejects stale, duplicated or moved approvals; Oxlint independently rejects unused directives. Revisit these decisions when the SDK, lint options or ownership changes.
+The [comment checker](../scripts/check-lint-directives.mjs) requires a specific `-- QX-ID: reason` on a named next-line exception. The repository scan rejects stale, duplicated or moved approvals; Oxlint independently rejects unused directives. Review all three exceptions by 2027-03-26 or sooner if the SDK, lint options or ownership changes.
 
 | ID       | Scope & rationale                                                                                                                                                                                                                                                                                                                                                          |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `QX-001` | `unicorn/prefer-add-event-listener` only on the two `Client.onclose` assignments in `src/connections.ts`: MCP client 2.6.0 exposes a callback, not `EventTarget`. The first observes actual child exit; the second chains it before invalidating the connection. Native vision and HTTP tests cover both paths.                                                            |
 | `QX-002` | `no-await-in-loop` off in `src/auth.ts` and `test/native-http.test.mjs`: auth stops at the first resolved key without invoking later provider commands, and native HTTP credential/error scenarios mutate `process.env` in deterministic order.                                                                                                                            |
 | `QX-003` | `no-param-reassign` permits property updates to `owner` only in `src/index.ts` and `src/connections.ts`. Queue, shutdown and error handling share one `ManagedServer` identity; replacing it would leave existing callers with stale state. The native option matches by name, so reserve `owner` for this state. Other parameters and direct reassignment remain checked. |
+
+Remove `QX-001` when the SDK provides an event listener or equivalent close subscription. Remove `QX-002` per file when ordered credential resolution or shared environment changes no longer require sequential awaits. Remove `QX-003` per file when it no longer mutates the shared server owner through a parameter.
 
 ## Automatic npm releases
 

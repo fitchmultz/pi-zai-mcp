@@ -102,10 +102,13 @@ export async function truncateForTool(
   text: string,
   {
     platform = process.platform,
+    signal,
   }: Readonly<{
     platform?: NodeJS.Platform;
+    signal?: AbortSignal | undefined;
   }> = {},
 ): Promise<{ content: string; details: { truncated: boolean; file?: string } }> {
+  signal?.throwIfAborted();
   const truncation = truncateHead(text, {
     maxLines: DEFAULT_MAX_LINES,
     maxBytes: DEFAULT_MAX_BYTES,
@@ -132,33 +135,41 @@ export async function truncateForTool(
       details: { truncated: true },
     };
   }
-  const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
-  const file = join(dir, "output.txt");
-  try {
-    await chmod(dir, 0o700);
-    const handle = await open(file, "wx", 0o600);
-    try {
-      await handle.chmod(0o600);
-      await handle.writeFile(text, "utf8");
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    await rm(dir, { recursive: true, force: true });
-    throw error;
-  }
+  const file = await saveOutput(text, signal);
   return {
     content: `${preview}${notice} Full output saved to: ${file}]`,
     details: { truncated: true, file },
   };
 }
 
+async function saveOutput(text: string, signal: AbortSignal | undefined): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
+  const file = join(dir, "output.txt");
+  try {
+    await chmod(dir, 0o700);
+    signal?.throwIfAborted();
+    const handle = await open(file, "wx", 0o600);
+    try {
+      await handle.chmod(0o600);
+      await handle.writeFile(text, { encoding: "utf8", signal });
+    } finally {
+      await handle.close();
+    }
+    signal?.throwIfAborted();
+    return file;
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 export async function boundError(
   error: unknown,
   redact?: (text: string) => string,
+  signal?: AbortSignal,
 ): Promise<Error> {
   const text = error instanceof Error ? error.message : stringValue(error);
-  const bounded = await truncateForTool(redact?.(text) ?? text);
+  const bounded = await truncateForTool(redact?.(text) ?? text, { signal });
   // Do not expose SDK stacks, causes, or arbitrary error data alongside the sanitized message.
   return new Error(bounded.content);
 }

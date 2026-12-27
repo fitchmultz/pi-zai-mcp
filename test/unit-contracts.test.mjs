@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import zaiMcpReader from "../extensions/zai-mcp-reader.ts";
@@ -11,10 +12,17 @@ import zaiMcpSearch from "../extensions/zai-mcp-search.ts";
 import zaiMcpStatus from "../extensions/zai-mcp-status.ts";
 import zaiMcpVision from "../extensions/zai-mcp-vision.ts";
 import zaiMcpZread from "../extensions/zai-mcp-zread.ts";
-import { closeServer, connectWith } from "../src/connections.ts";
+import { closeServer, connectWith, runExclusive } from "../src/connections.ts";
 import { summarizeMcpResult, truncateForTool } from "../src/output.ts";
 import { createServer, httpServerUrl, visionCompletionsUrl } from "../src/servers.ts";
-import { isRecord, renderCuratedResult, searchArgs, visionArgs, zreadArgs } from "../src/tools.ts";
+import {
+  isRecord,
+  renderCuratedResult,
+  searchArgs,
+  stringValue,
+  visionArgs,
+  zreadArgs,
+} from "../src/tools.ts";
 import { isolateEnv } from "./helpers/env.mjs";
 
 /** @typedef {import("@earendil-works/pi-coding-agent").ToolDefinition<import("typebox").TSchema, import("../src/register-tool.ts").CuratedDetails, unknown>} NativeTool */
@@ -159,6 +167,15 @@ await test("split entrypoints declare self-identifying prompt guidance and route
   });
   stdoutMock.mock.restore();
   assert.match(stdoutChunks.join(""), /Z\.ai Web Search/);
+});
+
+await test("stringValue always produces text for non-JSON values", () => {
+  const object = {};
+  Object.assign(object, { self: object });
+  assert.equal(stringValue(object, "fallback"), "fallback");
+  assert.equal(stringValue(123n), "123");
+  assert.equal(stringValue(Symbol("key"), "fallback"), "fallback");
+  assert.equal(stringValue(String, "fallback"), "fallback");
 });
 
 await test("argument builders shape search, zread, and vision inputs and reject unknown actions", async (t) => {
@@ -358,6 +375,20 @@ await test("truncateForTool and summarizeMcpResult handle Windows previews, UTF-
   assert.match(distinct, /Structured content:\n\{\n  "count": 1\n\}/);
 });
 
+await test("cancellation during spill creation removes the entire temporary directory", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "zai-abort-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  isolateEnv(t, { TMPDIR: temp });
+  const controller = new AbortController();
+  const pending = truncateForTool("x".repeat(DEFAULT_MAX_BYTES + 1), {
+    platform: "linux",
+    signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(pending, /abort|cancelled/i);
+  assert.deepEqual(await readdir(temp), []);
+});
+
 await test("vision server config and isolated fetch adapter resolve routes, model settings, and reasoning effort", (t) => {
   isolateEnv(t, {
     ANTHROPIC_AUTH_TOKEN: "unrelated-secret",
@@ -478,6 +509,45 @@ await test("vision server config and isolated fetch adapter resolve routes, mode
   ]);
 });
 
+await test("aborting a shared connect waiter leaves the original attempt running", async () => {
+  const owner = createServer("search");
+  const client = new Client({ name: "fixture", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL("https://fixture.invalid/mcp"));
+  /** @type {PromiseWithResolvers<void>} */
+  const wait = Promise.withResolvers();
+  client.connect = () => wait.promise;
+  const first = connectWith(owner, undefined, () => ({ client, transport }));
+  const controller = new AbortController();
+  const joining = connectWith(owner, controller.signal, () => assert.fail("already connecting"));
+  controller.abort();
+  wait.resolve();
+  assert.equal(await first, client);
+  await assert.rejects(joining, /cancelled/);
+  await closeServer(owner);
+});
+
+await test("only cancellation in the FIFO queue reports waiting for another call", async () => {
+  const owner = createServer("search");
+  const active = new AbortController();
+  const queued = new AbortController();
+  /** @type {PromiseWithResolvers<void>} */
+  const started = Promise.withResolvers();
+  /** @type {PromiseWithResolvers<void>} */
+  const wait = Promise.withResolvers();
+  const first = runExclusive(owner, active.signal, () => {
+    started.resolve();
+    return wait.promise;
+  });
+  await started.promise;
+  const second = runExclusive(owner, queued.signal, () => assert.fail("cancelled before use"));
+  queued.abort();
+  await assert.rejects(second, /waiting for another/);
+  active.abort();
+  wait.resolve();
+  await assert.rejects(first, /cancelled while (?:running|executing)/);
+  await owner.callQueue;
+});
+
 await test("connectWith and closeServer handle cancellation and bounded HTTP shutdown races", async () => {
   {
     let closeCalls = 0;
@@ -510,60 +580,56 @@ await test("connectWith and closeServer handle cancellation and bounded HTTP shu
   }
 
   {
-    let hangingCloseCalls = 0;
-    let rejectedCloseCalls = 0;
+    let terminations = 0;
+    const hangingClient = new Client({ name: "fixture", version: "1" });
+    const rejectedClient = new Client({ name: "fixture", version: "1" });
     const hangingTransport = new StreamableHTTPClientTransport(
       new URL("https://fixture.invalid/mcp"),
+      {
+        sessionId: "hanging",
+        fetch: async (_url, init) => {
+          assert.equal(init?.method, "DELETE");
+          terminations += 1;
+          await delay(1_000, undefined, { signal: init.signal ?? undefined });
+          return new Response();
+        },
+      },
     );
-    hangingTransport.terminateSession = () =>
-      new Promise(() => {
-        /* Simulate a stalled HTTP DELETE. */
-      });
-    hangingTransport.close = () => {
-      hangingCloseCalls += 1;
-      return Promise.resolve();
-    };
     const rejectedTransport = new StreamableHTTPClientTransport(
       new URL("https://fixture.invalid/mcp"),
+      {
+        sessionId: "rejected",
+        fetch: (_url, init) => {
+          assert.equal(init?.method, "DELETE");
+          terminations += 1;
+          return Promise.reject(new Error("delete failed"));
+        },
+      },
     );
-    rejectedTransport.terminateSession = () => Promise.reject(new Error("delete failed"));
-    rejectedTransport.close = () => {
-      rejectedCloseCalls += 1;
-      return Promise.resolve();
-    };
-    /** @type {import("../src/servers.ts").ManagedServer} */
-    const hanging = {
-      id: "search",
-      label: "hanging HTTP shutdown",
-      kind: "http",
-      connection: {
-        client: new Client({ name: "fixture", version: "1" }),
+    const hanging = createServer("search");
+    const rejected = createServer("reader");
+    await Promise.all([
+      connectWith(hanging, undefined, () => ({
+        client: hangingClient,
         transport: hangingTransport,
-        close: () => hangingTransport.close(),
-      },
-      connectPromise: new Promise(() => {
-        /* Simulate a stalled connection. */
-      }),
-      callQueue: new Promise(() => {
-        /* Simulate a queued operation. */
-      }),
-    };
-    /** @type {import("../src/servers.ts").ManagedServer} */
-    const rejected = {
-      id: "reader",
-      label: "rejected HTTP shutdown",
-      kind: "http",
-      connection: {
-        client: new Client({ name: "fixture", version: "1" }),
+      })),
+      connectWith(rejected, undefined, () => ({
+        client: rejectedClient,
         transport: rejectedTransport,
-        close: () => rejectedTransport.close(),
-      },
-    };
+      })),
+    ]);
+    hanging.connectPromise = new Promise(() => {
+      /* Simulate a stalled connection. */
+    });
+    hanging.callQueue = new Promise(() => {
+      /* Simulate a queued operation. */
+    });
     const started = Date.now();
     await Promise.all([closeServer(hanging, 20), closeServer(rejected, 20)]);
     assert.ok(Date.now() - started < 500);
-    assert.equal(hangingCloseCalls, 1);
-    assert.equal(rejectedCloseCalls, 1);
+    assert.equal(terminations, 2);
+    assert.equal(hangingClient.transport, undefined);
+    assert.equal(rejectedClient.transport, undefined);
     assert.equal(hanging.connection, undefined);
     assert.equal(hanging.connectPromise, undefined);
     assert.equal(hanging.callQueue, undefined);

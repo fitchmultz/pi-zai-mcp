@@ -12,7 +12,18 @@ export function stringValue(value: unknown, fallback = ""): string {
   if (typeof value === "string") {
     return value;
   }
-  return value === undefined || value === null ? fallback : JSON.stringify(value);
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  try {
+    const text: unknown = JSON.stringify(value);
+    return typeof text === "string" ? text : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 type TextResult = Readonly<{

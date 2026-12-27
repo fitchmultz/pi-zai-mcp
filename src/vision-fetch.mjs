@@ -1,5 +1,6 @@
+import { GLM_VISION_DEFAULT_MODELS } from "./vision-models.mjs";
+
 const originalFetch = globalThis.fetch.bind(globalThis);
-const supportedModels = new Set(["glm-5.3-flash", "glm-5.3-flashx"]);
 const completionsUrl = process.env.Z_AI_VISION_CHAT_COMPLETIONS_URL;
 const configuredEffort = process.env.Z_AI_VISION_REASONING_EFFORT;
 
@@ -14,7 +15,7 @@ function shouldSetEffort(value) {
   if (!isRecord(value)) {
     return false;
   }
-  if (typeof value.model !== "string" || !supportedModels.has(value.model)) {
+  if (typeof value.model !== "string" || !GLM_VISION_DEFAULT_MODELS.has(value.model)) {
     return false;
   }
   if (!isRecord(value.thinking) || value.thinking.type !== "enabled") {
