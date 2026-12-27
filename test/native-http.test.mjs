@@ -675,6 +675,33 @@ await test("result formatting runs after the per-server call lock is released", 
   assert.equal(queueDuringFormatting, undefined);
 });
 
+await test("cancelling the next running call preserves the preceding service failure", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session, notifications } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  const controller = new AbortController();
+  const failed = assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "fixture-error" }),
+    /Owned service failure/,
+  );
+  const cancelled = assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "stalled-call" }, controller.signal, (update) => {
+      if (update.content[0]?.text?.startsWith("Calling ") === true) {
+        controller.abort();
+      }
+    }),
+    /cancelled while running/,
+  );
+  await Promise.all([failed, cancelled]);
+  const { lastError } = await readServerStatus(session, notifications);
+  assert.ok(typeof lastError === "string");
+  assert.match(lastError, /Owned service failure/);
+});
+
 await test("closed and expired HTTP MCP sessions recover only on the next explicit call without replay", async (t) => {
   const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
   const http = await startHttpMcpFixture(t);
