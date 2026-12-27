@@ -43,17 +43,18 @@ async function executeCuratedTool({
       ? `Waiting for another ${owner.label} call to finish...`
       : `Starting ${owner.label} ${toolName}...`,
   );
-  return runExclusive(owner, signal, async () => {
+  return runExclusive(owner, signal, async (callSignal) => {
     try {
       const result = await callMcpTool(
-        { server: owner, toolName, args: cleanArgs(args), registry, signal },
+        { server: owner, toolName, args: cleanArgs(args), registry, signal: callSignal },
         (progress) => update(owner.redact?.(progress) ?? progress),
       );
+      callSignal.throwIfAborted();
       const text = summarizeMcpResult(result);
       if (isRecord(result) && result.isError === true) {
         throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
       }
-      const truncated = await truncateForTool(owner.redact?.(text) ?? text);
+      const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
       owner.lastError = undefined;
       return {
         content: [{ type: "text", text: truncated.content }],
@@ -69,6 +70,7 @@ async function executeCuratedTool({
       const bounded = await boundError(
         error,
         error instanceof CredentialFormatError ? undefined : owner.redact,
+        callSignal,
       );
       owner.lastError = bounded.message;
       throw bounded;
@@ -81,7 +83,7 @@ const REGISTRARS = {
   reader: createRegistrar(READER_TOOL, executeCuratedTool),
   zread: createRegistrar(ZREAD_TOOL, executeCuratedTool),
   vision: createRegistrar(VISION_TOOL, executeCuratedTool),
-} satisfies Record<ServerId, (pi: ZaiExtensionAPI, server: ManagedServer) => void>;
+} satisfies Record<ServerId, ReturnType<typeof createRegistrar>>;
 
 function serverStatus(servers: readonly ManagedServer[]) {
   return servers.map((owner) => ({
@@ -107,14 +109,23 @@ export function registerZaiMcpStatusCommand(pi: ZaiExtensionAPI): void {
 }
 
 export function registerZaiMcpServer(pi: ZaiExtensionAPI, serverId: ServerId): void {
-  const server = createServer(serverId);
-  REGISTRARS[server.id](pi, server);
-  // Only resources in the live session receive session_start; a host may load and drop others.
-  // A host may also bind multiple sessions to one loaded extension instance, so track per session.
-  const activeSessions = new Map<object, () => void>();
+  // Shared Pi services can bind concurrent or successive sessions to the same tool definition.
+  const activeSessions = new WeakMap<object, { server: ManagedServer; remove: () => void }>();
+  REGISTRARS[serverId](pi, (session) => {
+    const binding = activeSessions.get(session);
+    if (binding === undefined) {
+      throw new Error("Z.AI MCP session is not active.");
+    }
+    return binding.server;
+  });
   pi.on("session_start", (_event, ctx) => {
-    activeSessions.get(ctx.sessionManager)?.();
-    activeSessions.set(ctx.sessionManager, addActiveServer(ctx.sessionManager, server));
+    if (!activeSessions.has(ctx.sessionManager)) {
+      const server = createServer(serverId);
+      activeSessions.set(ctx.sessionManager, {
+        server,
+        remove: addActiveServer(ctx.sessionManager, server),
+      });
+    }
     warnOnceIfMissingApiKey(
       ctx.sessionManager,
       () => hasApiKeySource(ctx.modelRegistry),
@@ -129,14 +140,11 @@ export function registerZaiMcpServer(pi: ZaiExtensionAPI, serverId: ServerId): v
     );
   });
   pi.on("session_shutdown", async (_event, ctx) => {
-    const removeActiveServer = activeSessions.get(ctx.sessionManager);
-    activeSessions.delete(ctx.sessionManager);
-    try {
-      if (activeSessions.size === 0) {
-        await closeServer(server);
-      }
-    } finally {
-      removeActiveServer?.();
+    const binding = activeSessions.get(ctx.sessionManager);
+    if (binding !== undefined) {
+      activeSessions.delete(ctx.sessionManager);
+      binding.remove();
+      await closeServer(binding.server);
     }
   });
 }

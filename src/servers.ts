@@ -3,16 +3,16 @@ import type { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { isRecord } from "./tools.ts";
+import { GLM_VISION_DEFAULT_MODELS } from "./vision-models.mjs";
 
 const VISION_MCP_PACKAGE = "@z_ai/mcp-server";
 const VISION_MCP_BIN = "zai-mcp-server";
-const GLM_VISION_DEFAULT_MODELS: ReadonlySet<string> = new Set(["glm-5.3-flash", "glm-5.3-flashx"]);
 const GLOBAL_VISION_MODES = new Set(["Z_AI", "ZAI", "Z"]);
 const CHINA_VISION_MODES = new Set(["ZHIPU_AI", "ZHIPUAI", "ZHIPU", "BIGMODEL"]);
 const require = createRequire(import.meta.url);
 
 export type ServerId = "search" | "reader" | "zread" | "vision";
-export type HttpServerId = Exclude<ServerId, "vision">;
+type HttpServerId = Exclude<ServerId, "vision">;
 export type ZaiPlatform = "ZAI" | "ZHIPU";
 
 export function visionCompletionsUrl(
@@ -65,7 +65,7 @@ type ServerConfig = HttpServerConfig | StdioServerConfig;
 export type Connection = Readonly<{
   client: Client;
   transport: StreamableHTTPClientTransport | StdioClientTransport;
-  close: () => Promise<void>;
+  close: (terminateTimeoutMs?: number) => Promise<void>;
 }>;
 
 export type ManagedServer = ServerConfig & {

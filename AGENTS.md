@@ -21,6 +21,7 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 ## Invariants and gotchas
 
+- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md).
 - Never automatically replay failed or cancelled tool calls. Isolate the vision child's credentials, environment and working directory. Keep status scoped to the active session.
 - Only run `npm publish` when `pi-zai-mcp` is already published on the `fitchmultz` npm account; otherwise commit and push without publishing.
 - Keep the tested Pi floor in [`docs/reference.md`](docs/reference.md) and keep `@earendil-works/pi-*` and `typebox` as optional `*` peers owned by the host.

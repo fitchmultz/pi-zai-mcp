@@ -84,8 +84,8 @@ const OUTCOME_SCHEMA = Type.Object(
 export function createRegistrar<T extends TSchema>(
   config: CuratedToolConfig<T>,
   execute: (request: CuratedRequest) => Promise<AgentToolResult<CuratedDetails>>,
-): (pi: ZaiExtensionAPI, owner: ManagedServer) => void {
-  return (pi, owner) => {
+): (pi: ZaiExtensionAPI, serverFor: (session: object) => ManagedServer) => void {
+  return (pi, serverFor) => {
     pi.registerTool<T, CuratedDetails, unknown>({
       name: config.name,
       label: config.label,
@@ -101,7 +101,7 @@ export function createRegistrar<T extends TSchema>(
       renderResult: renderCuratedResult,
       execute(_toolCallId, params, signal, onUpdate, ctx) {
         return execute({
-          server: owner,
+          server: serverFor(ctx.sessionManager),
           toolName: config.toMcpToolName(params),
           args: config.toMcpArgs(params, ctx.cwd),
           registry: ctx.modelRegistry,

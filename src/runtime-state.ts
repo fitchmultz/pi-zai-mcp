@@ -1,5 +1,6 @@
 import type { ZaiExtensionAPI } from "./register-tool.ts";
 import type { ManagedServer } from "./servers.ts";
+import { isRecord } from "./tools.ts";
 
 // Split resources load as separate module instances, so they share one Pi session's servers
 // here, keyed by that session's sessionManager. Membership follows session_start/session_shutdown.
@@ -11,7 +12,13 @@ type SessionRegistry = {
 const STATE_KEY = Symbol.for("pi-zai-mcp.session-state");
 
 function hasSessionRegistry(host: object): host is { [STATE_KEY]: SessionRegistry } {
-  return STATE_KEY in host;
+  if (!(STATE_KEY in host)) {
+    return false;
+  }
+  const state = host[STATE_KEY];
+  return (
+    isRecord(state) && state.sessions instanceof WeakMap && state.warnedSessions instanceof WeakSet
+  );
 }
 
 function sessionRegistry(): SessionRegistry {

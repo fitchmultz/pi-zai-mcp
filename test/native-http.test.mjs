@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,6 +29,7 @@ import {
   JSONRPCRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { getServiceAuth, hasApiKeySource } from "../src/auth.ts";
+import { closeServer } from "../src/connections.ts";
 import { getActiveServers } from "../src/runtime-state.ts";
 import { isRecord } from "../src/tools.ts";
 import { isolateEnv } from "./helpers/env.mjs";
@@ -62,6 +73,8 @@ function searchFixtureResult(query) {
     };
   }
   switch (query) {
+    case "spill-result":
+      return { content: [{ type: "text", text: "private".repeat(10_000) }] };
     case "mirrored-result":
       return {
         content: [{ type: "text", text: MIRRORED_TEXT }],
@@ -123,6 +136,18 @@ async function startHttpMcpFixture(t) {
     const rawMessage = /** @type {unknown} */ (JSON.parse(Buffer.concat(chunks).toString()));
     assert.ok(isRecord(rawMessage));
     if (rawMessage.id === undefined) {
+      if (rawMessage.method === "notifications/initialized") {
+        switch (req.headers.authorization) {
+          case "Bearer synthetic-stalled-notification":
+            return;
+          case "Bearer synthetic-failed-notification":
+            res.writeHead(500).end("Fixture refused initialized notification");
+            return;
+          case undefined:
+          default:
+            break;
+        }
+      }
       res.writeHead(202).end();
       return;
     }
@@ -149,6 +174,9 @@ async function startHttpMcpFixture(t) {
         params: call.params,
       });
       const query = call.params.arguments?.search_query;
+      if (query === "stalled-call") {
+        return;
+      }
       if (query === "expired-session") {
         res.writeHead(404).end("Owned expired MCP session");
         return;
@@ -507,6 +535,101 @@ await test("DefaultResourceLoader loads five split resources, enforces schemas, 
   assert.deepEqual(errors, []);
 });
 
+await test("handshake failures and request timeouts retire the remote session without replay", async (t) => {
+  const fixture = await createNativeFixture(t, {
+    Z_AI_API_KEY: "synthetic-failed-notification",
+    Z_AI_MCP_TIMEOUT_MS: "500",
+  });
+  const http = await startHttpMcpFixture(t);
+  const { session } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await t.test("stalled credential resolution", async (subtest) => {
+    delete process.env.Z_AI_API_KEY;
+    /** @type {PromiseWithResolvers<undefined>} */
+    const auth = Promise.withResolvers();
+    const { modelRegistry } = session.extensionRunner.createContext();
+    subtest.mock.method(modelRegistry, "getProviderAuth", () => auth.promise);
+    try {
+      await assert.rejects(
+        invokeTool(session, "z_ai_search", { query: "auth" }, AbortSignal.timeout(4_000)),
+        /timed out/i,
+      );
+      assert.deepEqual(http.urls, []);
+    } finally {
+      auth.resolve(undefined);
+    }
+  });
+  await t.test("rejected notification", async () => {
+    process.env.Z_AI_API_KEY = "synthetic-failed-notification";
+    await assert.rejects(
+      invokeTool(session, "z_ai_search", { query: "failed" }),
+      /Fixture refused initialized notification/,
+    );
+    assert.equal(http.terminations(), 1);
+  });
+  await t.test("stalled notification", async () => {
+    const before = http.terminations();
+    process.env.Z_AI_API_KEY = "synthetic-stalled-notification";
+    await assert.rejects(
+      invokeTool(session, "z_ai_search", { query: "stalled" }, AbortSignal.timeout(4_000)),
+      /timed out/i,
+    );
+    assert.equal(http.terminations(), before + 1);
+  });
+  assert.equal(http.initializations(), 2);
+  assert.deepEqual(http.calls, []);
+  process.env.Z_AI_API_KEY = RAW_SEARCH_KEY;
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "stalled-call" }, AbortSignal.timeout(4_000)),
+    /timed out/i,
+  );
+  assert.equal(http.terminations(), 3);
+  assert.equal(http.calls.length, 1);
+});
+
+await test("cancellation or shutdown while formatting a large result or error leaves no spill", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await invokeTool(session, "z_ai_search", { query: "connect" });
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  const temp = join(fixture.root, "spills");
+  await mkdir(temp);
+  process.env.TMPDIR = temp;
+  for (const mode of ["result", "error", "shutdown"]) {
+    const query = mode === "error" ? "large-error" : "spill-result";
+    const controller = new AbortController();
+    /** @type {Promise<void> | undefined} */
+    let shutdown;
+    owner.redact = (text) => {
+      if (text.includes("private")) {
+        if (mode === "shutdown") {
+          shutdown = closeServer(owner);
+        } else {
+          controller.abort();
+        }
+      }
+      return redact(text);
+    };
+    const pending = invokeTool(session, "z_ai_search", { query }, controller.signal);
+    const queue = owner.callQueue;
+    await assert.rejects(pending, /cancelled/);
+    await queue;
+    await shutdown;
+    owner.redact = redact;
+    assert.deepEqual(await readdir(temp), []);
+  }
+});
+
 await test("closed and expired HTTP MCP sessions recover only on the next explicit call without replay", async (t) => {
   const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
   const http = await startHttpMcpFixture(t);
@@ -753,6 +876,24 @@ await test("BigModel credentials route search, reader, and zread with a single n
   assert.deepEqual(errors, []);
 });
 
+await test("a shared extension can bind a live server after its last session shuts down", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  const http = await startHttpMcpFixture(t);
+  const bind = await createSharedServicesBinder(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+  });
+  const first = await bind();
+  await invokeTool(first.session, "z_ai_search", { query: "first" });
+  await first.close();
+  const second = await bind();
+  const result = await invokeTool(second.session, "z_ai_search", { query: "second" });
+  assert.equal(textContent(result), "Local search result");
+  assert.equal(http.initializations(), 2);
+  await second.close();
+  assert.equal(http.terminations(), 2);
+});
+
 await test("concurrent sessions, trusted project overrides, and shared services isolate status and error notifications", async (t) => {
   initTheme("dark", false);
   const fixture = await createNativeFixture(t);
@@ -839,16 +980,19 @@ await test("concurrent sessions, trusted project overrides, and shared services 
     [],
     "binding a new session to shared services never leaks a stale startup error toast",
   );
+  const secondStatus = await readServerStatus(sharedSecond.session, sharedSecond.notifications);
+  assert.equal(secondStatus.connected, false);
+  assert.equal(secondStatus.lastError, undefined);
   await sharedFirst.close();
   assert.deepEqual(getActiveServers(sharedFirst.session.sessionManager), []);
-  assert.equal(http.terminations(), terminationsBefore);
+  assert.equal(http.terminations(), terminationsBefore + 1);
   const afterFirstClose = await invokeTool(sharedSecond.session, "z_ai_search", {
     query: "after-first-shutdown",
   });
   assert.equal(textContent(afterFirstClose), "Local search result");
   await sharedSecond.close();
   assert.deepEqual(getActiveServers(sharedSecond.session.sessionManager), []);
-  assert.equal(http.terminations(), terminationsBefore + 1);
+  assert.equal(http.terminations(), terminationsBefore + 2);
   assert.deepEqual(first.errors, []);
   assert.deepEqual(second.errors, []);
   assert.deepEqual(filtered.errors, []);
