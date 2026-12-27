@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
@@ -69,6 +70,28 @@ await test("package manifest does not restrict installation by OS", async () => 
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(isRecord(manifest));
   assert.equal(manifest.os, undefined);
+});
+
+await test("extension startup defers loading MCP client modules until a connection is created", async () => {
+  const moduleUrl = new URL("../src/index.ts", import.meta.url).href;
+  const probe = `
+import { registerHooks } from "node:module";
+const resolved = [];
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("@modelcontextprotocol/client")) resolved.push(specifier);
+    return nextResolve(specifier, context);
+  },
+});
+await import(process.argv[1]);
+process.stdout.write(JSON.stringify({ resolved }));
+`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", probe, moduleUrl], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { resolved: [] });
 });
 
 await test("split entrypoints declare self-identifying prompt guidance and route status output by mode", async (t) => {

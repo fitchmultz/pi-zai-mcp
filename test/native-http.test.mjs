@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
   access,
   chmod,
   mkdir,
@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -646,6 +647,113 @@ await test("cancellation or shutdown while formatting a large result or error le
     owner.redact = redact;
     assert.deepEqual(await readdir(temp), []);
   }
+});
+
+await test("result and error formatting run after the per-server call lock is released", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await invokeTool(session, "z_ai_search", { query: "connect" });
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  /** @type {(Promise<void> | undefined)[]} */
+  const queuesDuringFormatting = [];
+  process.env.TMPDIR = fixture.root;
+  owner.redact = (text) => {
+    if (text.includes("private")) {
+      queuesDuringFormatting.push(owner.callQueue);
+    }
+    return redact(text);
+  };
+  await invokeTool(session, "z_ai_search", { query: "spill-result" });
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-error" }),
+    /MCP tool reported an error/,
+  );
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-http-error" }),
+    /output truncated/,
+  );
+  assert.deepEqual(queuesDuringFormatting, [undefined, undefined, undefined]);
+});
+
+await test("cancelling the next running call preserves the preceding service failure", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session, notifications } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  const controller = new AbortController();
+  const failed = assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "fixture-error" }),
+    /Owned service failure/,
+  );
+  const cancelled = assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "stalled-call" }, controller.signal, (update) => {
+      if (update.content[0]?.text?.startsWith("Calling ") === true) {
+        controller.abort();
+      }
+    }),
+    /cancelled while running/,
+  );
+  await Promise.all([failed, cancelled]);
+  const { lastError } = await readServerStatus(session, notifications);
+  assert.ok(typeof lastError === "string");
+  assert.match(lastError, /Owned service failure/);
+});
+
+await test("cancellation during error bounding cannot suppress an earlier successful spill", async (t) => {
+  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(t);
+  const { session, notifications } = await openBoundSession(t, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "fixture-error" }),
+    /Owned service failure/,
+  );
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  const controller = new AbortController();
+  owner.redact = (text) => {
+    if (text.includes("private MCP error")) {
+      controller.abort();
+    }
+    return redact(text);
+  };
+  process.env.TMPDIR = fixture.root;
+  /** @type {PromiseWithResolvers<void>} */
+  const resume = Promise.withResolvers();
+  const makeTemp = fs.mkdtemp;
+  const delayed = t.mock.method(fs, "mkdtemp", async (/** @type {string} */ prefix) => {
+    await resume.promise;
+    return makeTemp(prefix);
+  });
+  syncBuiltinESMExports();
+  const success = invokeTool(session, "z_ai_search", { query: "spill-result" });
+  try {
+    await assert.rejects(
+      invokeTool(session, "z_ai_search", { query: "large-error" }, controller.signal),
+      /cancelled/,
+    );
+    assert.equal(delayed.mock.callCount(), 1);
+  } finally {
+    delayed.mock.restore();
+    syncBuiltinESMExports();
+    resume.resolve();
+    await success;
+  }
+  assert.equal((await readServerStatus(session, notifications)).lastError, undefined);
 });
 
 await test("closed and expired HTTP MCP sessions recover only on the next explicit call without replay", async (t) => {
