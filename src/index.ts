@@ -20,13 +20,22 @@ import { CredentialFormatError, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 const RUNNING_CANCELLATION_MESSAGE = "Tool call was cancelled while running Z.AI MCP.";
-let nextCall = 0n;
-const latestOutcome = new WeakMap<ManagedServer, bigint>();
+const callOrders = new WeakMap<ManagedServer, { next: bigint; latest: bigint }>();
+
+function callOrder(owner: ManagedServer) {
+  let order = callOrders.get(owner);
+  if (order === undefined) {
+    order = { next: 0n, latest: 0n };
+    callOrders.set(owner, order);
+  }
+  return order;
+}
 
 // Formatting can finish out of order. Only completed, non-cancelled calls advance status.
 function recordOutcome(owner: ManagedServer, token: bigint, error?: string): void {
-  if (token > (latestOutcome.get(owner) ?? 0n)) {
-    latestOutcome.set(owner, token);
+  const order = callOrder(owner);
+  if (token > order.latest) {
+    order.latest = token;
     owner.lastError = error;
   }
 }
@@ -119,7 +128,7 @@ async function executeCuratedTool({
       : `Starting ${owner.label} ${toolName}...`,
   );
   const call = await runExclusive(owner, signal, async (callSignal) => {
-    const token = ++nextCall;
+    const token = ++callOrder(owner).next;
     try {
       const result = await callMcpTool(
         { server: owner, toolName, args: cleanArgs(args), registry, signal: callSignal },
