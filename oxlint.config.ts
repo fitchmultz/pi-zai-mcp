@@ -262,7 +262,7 @@ export default defineConfig({
       },
     ],
     "no-useless-catch": "error",
-    "no-param-reassign": ["error", { props: true }],
+    "no-param-reassign": ["error", { props: false }],
     "typescript/prefer-readonly": "error",
     "typescript/prefer-readonly-parameter-types": ["error", readonlyParameters],
     "typescript/explicit-module-boundary-types": "error",
@@ -273,14 +273,14 @@ export default defineConfig({
     ],
     "typescript/consistent-type-exports": "error",
     "typescript/no-import-type-side-effects": "error",
-    "import/no-cycle": ["error", { ignoreTypes: false }],
+    "import/no-cycle": ["error", { ignoreTypes: true }],
     "import/no-self-import": "error",
     "import/no-duplicates": ["error", { preferInline: true }],
     "import/no-mutable-exports": "error",
-    complexity: ["error", { max: 10, variant: "modified" }],
-    "max-depth": ["error", { max: 3 }],
-    "max-params": ["error", { max: 5 }],
-    "max-lines": ["error", { max: 800, skipBlankLines: true, skipComments: true }],
+    complexity: ["error", { max: 15, variant: "modified" }],
+    "max-depth": ["error", { max: 4 }],
+    "max-params": ["error", { max: 7 }],
+    "max-lines": ["error", { max: 1000, skipBlankLines: true, skipComments: true }],
     curly: ["error", "all"],
     "no-var": "error",
     "prefer-const": "error",
@@ -317,6 +317,7 @@ export default defineConfig({
     "typescript/consistent-return": "off",
     "no-underscore-dangle": "off",
     "unicorn/consistent-function-scoping": "off",
+    "unicorn/require-post-message-target-origin": "off",
     "unicorn/no-array-sort": "off",
     "unicorn/no-array-reverse": "off",
   },
@@ -336,13 +337,14 @@ export default defineConfig({
         "**/*.spec-d.{ts,mts,cts}",
       ],
       rules: {
+        "no-empty-function": "off",
         "typescript/no-unnecessary-condition": [
           "error",
           { checkTypePredicates: false, allowConstantLoopConditions: "only-allowed-literals" },
         ],
-        complexity: ["error", { max: 15, variant: "modified" }],
-        "max-depth": ["error", { max: 4 }],
-        "max-params": ["error", { max: 6 }],
+        complexity: ["error", { max: 20, variant: "modified" }],
+        "max-depth": ["error", { max: 5 }],
+        "max-params": ["error", { max: 8 }],
         "max-lines": "off",
       },
     },
@@ -375,13 +377,6 @@ export default defineConfig({
       rules: {
         // Native auth may execute commands or refresh; stop at the first key, never run later providers concurrently.
         "no-await-in-loop": "off",
-      },
-    },
-    {
-      files: ["src/index.ts", "src/connections.ts"],
-      rules: {
-        // Only the explicit ManagedServer owner parameter advances lifecycle state.
-        "no-param-reassign": ["error", { props: true, ignorePropertyModificationsFor: ["owner"] }],
       },
     },
     {

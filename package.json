@@ -2,29 +2,25 @@
   "name": "pi-zai-mcp",
   "version": "0.2.40",
   "description": "Unofficial pi package that exposes Z.ai MCP server tools for web search, URL reading, repository reading, and vision workflows.",
-  "type": "module",
-  "author": "Mitch Fultz (https://github.com/fitchmultz)",
-  "license": "MIT",
-  "engines": {
-    "node": ">=24.22.3 <25 || >=26.13.1"
-  },
   "keywords": [
-    "pi-package",
-    "pi",
-    "pi-extension",
     "extension",
     "mcp",
+    "pi",
+    "pi-extension",
+    "pi-package",
     "z-ai",
     "zai"
   ],
+  "homepage": "https://github.com/fitchmultz/pi-zai-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/fitchmultz/pi-zai-mcp/issues"
+  },
+  "license": "MIT",
+  "author": "Mitch Fultz (https://github.com/fitchmultz)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fitchmultz/pi-zai-mcp.git"
   },
-  "bugs": {
-    "url": "https://github.com/fitchmultz/pi-zai-mcp/issues"
-  },
-  "homepage": "https://github.com/fitchmultz/pi-zai-mcp#readme",
   "files": [
     "extensions",
     "src",
@@ -32,6 +28,7 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
+  "type": "module",
   "scripts": {
     "check:compat": "npm run check",
     "check:static": "npm run quality && npm run test:unit && npm run pack:check",
@@ -64,9 +61,9 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/node": "^24.19.5",
     "oxc-parser": "0.163.0",
-    "oxfmt": "0.83.0",
-    "oxlint": "1.98.0",
-    "tsrs": "7.1.0-rc.5",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "tsrs": "7.1.0",
     "typebox": "1.4.10",
     "typescript": "7.1.2"
   },
@@ -76,16 +73,6 @@
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
-  "pi": {
-    "extensions": [
-      "./extensions/zai-mcp-search.ts",
-      "./extensions/zai-mcp-reader.ts",
-      "./extensions/zai-mcp-zread.ts",
-      "./extensions/zai-mcp-vision.ts",
-      "./extensions/zai-mcp-status.ts"
-    ]
-  },
-  "packageManager": "npm@12.2.3",
   "peerDependenciesMeta": {
     "@earendil-works/pi-ai": {
       "optional": true
@@ -102,11 +89,24 @@
   },
   "overrides": {
     "@hono/node-server": "^2.1.13",
-    "cross-spawn": "^7.1.2",
-    "minimatch": "11.0.15",
     "@z_ai/mcp-server": {
       "@modelcontextprotocol/sdk": "$@modelcontextprotocol/sdk",
       "zod": "4.6.7"
-    }
+    },
+    "cross-spawn": "^7.1.2",
+    "minimatch": "11.0.15"
+  },
+  "engines": {
+    "node": ">=24.22.3 <25 || >=26.13.1"
+  },
+  "packageManager": "npm@12.2.3",
+  "pi": {
+    "extensions": [
+      "./extensions/zai-mcp-search.ts",
+      "./extensions/zai-mcp-reader.ts",
+      "./extensions/zai-mcp-zread.ts",
+      "./extensions/zai-mcp-vision.ts",
+      "./extensions/zai-mcp-status.ts"
+    ]
   }
 }
