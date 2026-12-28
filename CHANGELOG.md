@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.41 - 2026-12-28
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- ci: batch npm version checks weekly (PIF-450) (#107) ([01e397c](https://github.com/fitchmultz/pi-zai-mcp/commit/01e397c4926ad34d90cefe7e69fccb75abc789ef))
+
+### What's Changed
+
+- ci: batch npm version checks weekly (PIF-450) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/107
+- fix: harden MCP connection lifetimes, session isolation, and baseline config (PIF-454) by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/108
+- perf: lazy-load MCP clients and release call lock before formatting by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/109
+- chore: migrate to FitchHub standards v1.5 / v6.2 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/110
+- chore(ci): move Node 24 workflows to Node 26 and document best-effort Node 24 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/111
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.40...v0.2.41
+
 ## 0.2.40 - 2026-12-25
 
 <!-- npm-release:unreleased:start -->
