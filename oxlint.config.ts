@@ -333,6 +333,8 @@ export default defineConfig({
         "**/test-fixtures/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-fixtures.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-support.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+        "**/*.test-d.{ts,mts,cts}",
+        "**/*.spec-d.{ts,mts,cts}",
       ],
       rules: {
         "no-empty-function": "off",
@@ -358,7 +360,6 @@ export default defineConfig({
     {
       files: ["**/*.test-d.{ts,mts,cts}", "**/*.spec-d.{ts,mts,cts}"],
       rules: {
-        "no-empty-function": "off",
         "typescript/ban-ts-comment": [
           "error",
           {
@@ -369,14 +370,6 @@ export default defineConfig({
             minimumDescriptionLength: 10,
           },
         ],
-        "typescript/no-unnecessary-condition": [
-          "error",
-          { checkTypePredicates: false, allowConstantLoopConditions: "only-allowed-literals" },
-        ],
-        complexity: ["error", { max: 20, variant: "modified" }],
-        "max-depth": ["error", { max: 5 }],
-        "max-params": ["error", { max: 8 }],
-        "max-lines": "off",
       },
     },
     {
