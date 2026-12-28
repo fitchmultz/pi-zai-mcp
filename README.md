@@ -6,7 +6,7 @@ Search the web, read pages and public GitHub repositories, or ask [Pi](https://p
 
 ## Install and start
 
-Use Pi 1.9.0+, Node.js 24.22.3 or later in the 24.x series or 26.13.1+, and a Z.AI API key with a compatible GLM Coding Plan.
+Use Pi 1.9.0+, Node.js 26.13.1+, and a Z.AI API key with a compatible GLM Coding Plan. Node.js 26.13.1+ is supported and qualified in CI, while Node.js 24.22.3 or later in the 24.x series is best-effort only with no support guarantee and is not qualified in CI.
 
 ```bash
 pi install npm:pi-zai-mcp
