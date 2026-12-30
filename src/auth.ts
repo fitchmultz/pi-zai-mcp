@@ -91,8 +91,11 @@ function platformForUrl(value: string): ZaiPlatform | undefined {
     if (host === "bigmodel.cn" || host.endsWith(".bigmodel.cn")) {
       return "ZHIPU";
     }
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }

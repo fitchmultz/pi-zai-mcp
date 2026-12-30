@@ -1,9 +1,23 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TUnsafe } from "typebox";
 import type { CuratedToolConfig } from "./register-tool.ts";
 import { compactInline, searchArgs, visionArgs, zreadArgs } from "./tools.ts";
+
+function stringEnum<T extends readonly string[]>(
+  values: T,
+  options?: Readonly<{
+    description?: string;
+    default?: T[number];
+  }>,
+): TUnsafe<T[number]> {
+  return Type.Unsafe<T[number]>({
+    type: "string",
+    enum: [...values],
+    ...(options?.description !== undefined ? { description: options.description } : {}),
+    ...(options?.default !== undefined ? { default: options.default } : {}),
+  });
+}
 
 const SEARCH_SCHEMA = Type.Object(
   {
@@ -18,20 +32,20 @@ const SEARCH_SCHEMA = Type.Object(
       }),
     ),
     recency_filter: Type.Optional(
-      StringEnum(["oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"] as const, {
+      stringEnum(["oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"] as const, {
         description: "Optional time range for search results.",
         default: "noLimit",
       }),
     ),
     content_size: Type.Optional(
-      StringEnum(["medium", "high"] as const, {
+      stringEnum(["medium", "high"] as const, {
         description:
           "Summary size. Defaults to 'high' for more context; use 'medium' for less response context.",
         default: "high",
       }),
     ),
     location: Type.Optional(
-      StringEnum(["cn", "us"] as const, {
+      stringEnum(["cn", "us"] as const, {
         description:
           "User region hint. Use 'cn' for Chinese-region queries, 'us' for non-Chinese-region queries.",
         default: "cn",
@@ -51,7 +65,7 @@ const READER_SCHEMA = Type.Object(
     ),
     no_cache: Type.Optional(Type.Boolean({ description: "Disable Z.AI reader cache." })),
     return_format: Type.Optional(
-      StringEnum(["markdown", "text"] as const, {
+      stringEnum(["markdown", "text"] as const, {
         description: "Return Markdown or plain text.",
         default: "markdown",
       }),
@@ -78,7 +92,7 @@ const READER_SCHEMA = Type.Object(
 );
 const ZREAD_SCHEMA = Type.Object(
   {
-    action: StringEnum(["search_doc", "read_file", "get_repo_structure"] as const, {
+    action: stringEnum(["search_doc", "read_file", "get_repo_structure"] as const, {
       description:
         "Repository action: search_doc searches docs/issues/commits, read_file reads one file, get_repo_structure lists directories/files.",
     }),
@@ -94,7 +108,7 @@ const ZREAD_SCHEMA = Type.Object(
       }),
     ),
     language: Type.Optional(
-      StringEnum(["en", "zh"] as const, {
+      stringEnum(["en", "zh"] as const, {
         description: "Optional search_doc response language hint.",
         default: "en",
       }),
@@ -116,7 +130,7 @@ const ZREAD_SCHEMA = Type.Object(
 );
 const VISION_SCHEMA = Type.Object(
   {
-    action: StringEnum(
+    action: stringEnum(
       [
         "ui_to_artifact",
         "extract_text_from_screenshot",
@@ -164,7 +178,7 @@ const VISION_SCHEMA = Type.Object(
         "Specific instructions for what to analyze, extract, compare, diagnose, or generate.",
     }),
     output_type: Type.Optional(
-      StringEnum(["code", "prompt", "spec", "description"] as const, {
+      stringEnum(["code", "prompt", "spec", "description"] as const, {
         description: "Required for ui_to_artifact: desired artifact type.",
       }),
     ),

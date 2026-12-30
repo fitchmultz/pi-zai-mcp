@@ -40,34 +40,26 @@ function recordOutcome(owner: ManagedServer, token: bigint, error?: string): voi
   }
 }
 
-function signalAborted(signal: AbortSignal): boolean {
-  return signal.aborted;
-}
-
 async function boundCallError(
   owner: ManagedServer,
   token: bigint,
   error: unknown,
   callSignal: AbortSignal,
 ): Promise<never> {
-  if (signalAborted(callSignal)) {
-    throw new Error(RUNNING_CANCELLATION_MESSAGE);
-  }
   let bounded: Error;
   try {
+    callSignal.throwIfAborted();
     bounded = await boundError(
       error,
       error instanceof CredentialFormatError ? undefined : owner.redact,
       callSignal,
     );
+    callSignal.throwIfAborted();
   } catch (cause) {
-    if (signalAborted(callSignal)) {
+    if (callSignal.aborted) {
       throw new Error(RUNNING_CANCELLATION_MESSAGE, { cause });
     }
     throw cause;
-  }
-  if (signalAborted(callSignal)) {
-    throw new Error(RUNNING_CANCELLATION_MESSAGE);
   }
   recordOutcome(owner, token, bounded.message);
   throw bounded;
@@ -83,7 +75,7 @@ async function formatCuratedResult(
   try {
     callSignal.throwIfAborted();
     const text = summarizeMcpResult(result);
-    if (isRecord(result) && result.isError === true) {
+    if (isRecord(result) && result["isError"] === true) {
       throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
     }
     const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
