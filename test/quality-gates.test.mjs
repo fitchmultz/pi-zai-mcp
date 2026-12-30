@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test as nodeTest } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   parsePackJsonOutput,
   validatePackedFiles,
@@ -286,6 +288,49 @@ export { parse, a, b, c };
   assert.match(text, /"tsrs"/);
   assert.match(text, /"oxlint"/);
   assert.match(text, /"oxfmt"/);
+});
+
+nodeTest("shipped-import audit rejects non-static dynamic import and require specifiers", () => {
+  const allowed = new Set(["@modelcontextprotocol/client", "@z_ai/mcp-server"]);
+  const dynamicSource = `
+import { createRequire } from "node:module";
+const req = createRequire(import.meta.url);
+export async function load(name: string) {
+  const a = await import(name);
+  const b = req(name);
+  const c = req.resolve(\`\${name}/package.json\`);
+  const d = require(name);
+  const e = require.resolve(name);
+  return { a, b, c, d, e };
+}
+`;
+  const findings = validateShippedImports("src/dynamic.ts", dynamicSource, allowed);
+  assert.equal(findings.length, 5);
+  assert.equal(findings.filter((line) => /non-static dynamic import\(\)/.test(line)).length, 1);
+  assert.equal(findings.filter((line) => /non-static require\(\)/.test(line)).length, 2);
+  assert.equal(findings.filter((line) => /non-static require\.resolve\(\)/.test(line)).length, 2);
+});
+
+nodeTest("shipped-import audit catches @z_ai/mcp-server in the real src/servers.ts source", () => {
+  const serversPath = fileURLToPath(new URL("../src/servers.ts", import.meta.url));
+  const serversSource = readFileSync(serversPath, "utf8");
+
+  assert.deepEqual(
+    validateShippedImports(
+      "src/servers.ts",
+      serversSource,
+      new Set(["@modelcontextprotocol/client", "@z_ai/mcp-server"]),
+    ),
+    [],
+  );
+
+  const findings = validateShippedImports(
+    "src/servers.ts",
+    serversSource,
+    new Set(["@modelcontextprotocol/client"]),
+  );
+  assert.equal(findings.length, 1);
+  assert.match(findings[0] ?? "", /"@z_ai\/mcp-server\/package\.json".*"@z_ai\/mcp-server"/);
 });
 
 nodeTest("npm pack metadata accepts array and keyed object output", () => {

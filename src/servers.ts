@@ -1,5 +1,6 @@
 import type { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { isRecord } from "./tools.ts";
@@ -131,9 +132,9 @@ function visionModelSettings(model: string, effort: string | undefined): Record<
 }
 
 function resolveVisionServerCommand(): { command: string; args: string[] } {
-  const packageJsonPath = require.resolve(`${VISION_MCP_PACKAGE}/package.json`);
+  const packageJsonPath = require.resolve("@z_ai/mcp-server/package.json");
   const packageRoot = dirname(packageJsonPath);
-  const packageJson: unknown = require(packageJsonPath);
+  const packageJson: unknown = JSON.parse(readFileSync(packageJsonPath, "utf8"));
   const bin = isRecord(packageJson) ? packageJson["bin"] : undefined;
   if (!isRecord(bin)) {
     throw new Error(`${VISION_MCP_PACKAGE} does not declare its binary.`);

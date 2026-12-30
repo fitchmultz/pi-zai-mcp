@@ -153,18 +153,14 @@ function collectRequireIdentifiers(program) {
 /**
  * @param {import("oxc-parser").CallExpression} node
  * @param {ReadonlySet<string>} requireNames
- * @returns {string | undefined}
+ * @returns {"require" | "require.resolve" | undefined}
  */
-function extractRequireCallSpecifier(node, requireNames) {
-  const firstArg = node.arguments[0];
-  if (firstArg === undefined || firstArg.type === "SpreadElement") {
-    return undefined;
-  }
+function classifyRequireCall(node, requireNames) {
   if (node.callee.type === "Identifier" && requireNames.has(node.callee.name)) {
-    return extractStaticString(firstArg);
+    return "require";
   }
   if (isCreateRequireCall(node.callee)) {
-    return extractStaticString(firstArg);
+    return "require";
   }
   if (
     node.callee.type === "MemberExpression" &&
@@ -174,7 +170,7 @@ function extractRequireCallSpecifier(node, requireNames) {
     ((node.callee.object.type === "Identifier" && requireNames.has(node.callee.object.name)) ||
       isCreateRequireCall(node.callee.object))
   ) {
-    return extractStaticString(firstArg);
+    return "require.resolve";
   }
   return undefined;
 }
@@ -232,11 +228,15 @@ export function validateShippedImports(filePath, source, allowedPackages) {
     }
   }
 
+  /** @type {string[]} */
+  const errors = [];
   const requireNames = collectRequireIdentifiers(parsed.program);
   const visitor = new Visitor({
     ImportExpression(node) {
       const specifier = extractStaticString(node.source);
-      if (specifier !== undefined) {
+      if (specifier === undefined) {
+        errors.push(`${filePath}: Disallowed non-static dynamic import() specifier.`);
+      } else {
         specifiers.add(specifier);
       }
     },
@@ -244,16 +244,24 @@ export function validateShippedImports(filePath, source, allowedPackages) {
       specifiers.add(node.source.value);
     },
     CallExpression(node) {
-      const specifier = extractRequireCallSpecifier(node, requireNames);
-      if (specifier !== undefined) {
+      const requireKind = classifyRequireCall(node, requireNames);
+      if (requireKind === undefined) {
+        return;
+      }
+      const firstArg = node.arguments[0];
+      const specifier =
+        firstArg !== undefined && firstArg.type !== "SpreadElement"
+          ? extractStaticString(firstArg)
+          : undefined;
+      if (specifier === undefined) {
+        errors.push(`${filePath}: Disallowed non-static ${requireKind}() specifier.`);
+      } else {
         specifiers.add(specifier);
       }
     },
   });
   visitor.visit(parsed.program);
 
-  /** @type {string[]} */
-  const errors = [];
   for (const specifier of specifiers) {
     if (isRelativeSpecifier(specifier) || specifier.startsWith("node:")) {
       continue;
