@@ -56,6 +56,11 @@ jobs:
         run: |
           set -euo pipefail
           npm audit --omit=dev --package-lock-only
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
       - name: Install ShellCheck and actionlint
         shell: bash
         run: |
@@ -131,7 +136,7 @@ jobs:
             -ignore 'unexpected key "queue" for "concurrency" section' \
             .github/workflows/npm-version.yml
           sh tools/check-size.sh --root . --record .fitchhub/standards-record.json
-          node tools/check-waivers.mjs
+          node tools/check-waivers.mjs --probe
 
   compatibility:
     uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
