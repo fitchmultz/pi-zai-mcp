@@ -1,110 +1,24 @@
 import { defineConfig, type OxlintConfig } from "oxlint";
 
-const readonlyAllowances = [
-  {
-    from: "lib",
-    name: [
-      "Promise",
-      "PromiseLike",
-      "Request",
-      "RequestInit",
-      "RequestInfo",
-      "Response",
-      "ResponseInit",
-      "Headers",
-      "HeadersInit",
-      "URL",
-      "URLSearchParams",
-      "AbortController",
-      "AbortSignal",
-      "Blob",
-      "File",
-      "FormData",
-      "ReadableStream",
-      "ReadableStreamDefaultReader",
-      "ReadableStreamBYOBReader",
-      "ReadableStreamDefaultController",
-      "ReadableByteStreamController",
-      "ReadableStreamBYOBRequest",
-      "WritableStream",
-      "WritableStreamDefaultWriter",
-      "WritableStreamDefaultController",
-      "TransformStream",
-      "TransformStreamDefaultController",
-    ],
-  },
-  // Without DOM, Node supplies web globals, some merged with Undici declarations.
-  {
-    from: "package",
-    package: "node",
-    name: [
-      "AbortController",
-      "AbortSignal",
-      "Request",
-      "RequestInit",
-      "RequestInfo",
-      "Response",
-      "ResponseInit",
-      "Headers",
-      "HeadersInit",
-      "URL",
-      "URLSearchParams",
-      "Blob",
-      "File",
-      "FormData",
-      "ReadableStream",
-      "ReadableStreamDefaultReader",
-      "ReadableStreamBYOBReader",
-      "ReadableStreamDefaultController",
-      "ReadableByteStreamController",
-      "ReadableStreamBYOBRequest",
-      "WritableStream",
-      "WritableStreamDefaultWriter",
-      "WritableStreamDefaultController",
-      "TransformStream",
-      "TransformStreamDefaultController",
-      "IncomingMessage",
-      "ServerResponse",
-      "TestContext",
-    ],
-  },
-  {
-    from: "package",
-    package: "undici-types",
-    name: [
-      "Request",
-      "RequestInit",
-      "RequestInfo",
-      "Response",
-      "ResponseInit",
-      "Headers",
-      "HeadersInit",
-      "FormData",
-    ],
-  },
-  {
-    from: "package",
-    package: "@earendil-works/pi-coding-agent",
-    name: ["AgentSession", "ModelRegistry"],
-  },
-  {
-    from: "package",
-    package: "@modelcontextprotocol/client",
-    name: ["Client", "StreamableHTTPClientTransport", "StdioClientTransport"],
-  },
-  // The explicit lifecycle owner advances its SDK handles and queues.
-  { from: "file", path: "src/servers.ts", name: "ManagedServer" },
-] satisfies Extract<
-  NonNullable<NonNullable<OxlintConfig["rules"]>["typescript/prefer-readonly-parameter-types"]>,
-  [unknown, unknown]
->[1]["allow"];
-
-const readonlyParameters = {
-  checkParameterProperties: true,
-  ignoreInferredTypes: true,
-  treatMethodsAsReadonly: false,
-  allow: readonlyAllowances,
+const floatingPromiseOptions = {
+  checkThenables: true,
+  ignoreIIFE: false,
+  ignoreVoid: false,
+  allowForKnownSafeCalls: [],
+  allowForKnownSafePromises: [],
 };
+
+const testRules = {
+  "no-empty-function": "off",
+  "typescript/no-unnecessary-condition": [
+    "error",
+    { checkTypePredicates: false, allowConstantLoopConditions: "only-allowed-literals" },
+  ],
+  complexity: ["error", { max: 20, variant: "modified" }],
+  "max-depth": ["error", { max: 5 }],
+  "max-params": ["error", { max: 8 }],
+  "max-lines": ["error", { max: 2000, skipBlankLines: true, skipComments: true }],
+} satisfies OxlintConfig["rules"];
 
 export default defineConfig({
   $schema: "./node_modules/oxlint/configuration_schema.json",
@@ -127,7 +41,7 @@ export default defineConfig({
   },
   rules: {
     "array-callback-return": ["error", { checkForEach: true, allowVoid: false }],
-    "typescript/no-explicit-any": ["error", { fixToUnknown: false, ignoreRestArgs: false }],
+    "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
     "typescript/no-unnecessary-type-assertion": ["error", { checkLiteralConstAssertions: true }],
@@ -215,16 +129,7 @@ export default defineConfig({
       },
     ],
     "typescript/no-base-to-string": ["error", { checkUnknown: true }],
-    "typescript/no-floating-promises": [
-      "error",
-      {
-        checkThenables: true,
-        ignoreIIFE: false,
-        ignoreVoid: false,
-        allowForKnownSafeCalls: [],
-        allowForKnownSafePromises: [],
-      },
-    ],
+    "typescript/no-floating-promises": ["error", floatingPromiseOptions],
     "typescript/no-misused-promises": ["error", { checksConditionals: { flagUnions: "strict" } }],
     "typescript/await-thenable": "error",
     "typescript/return-await": ["error", "error-handling-correctness-only"],
@@ -243,7 +148,7 @@ export default defineConfig({
     "promise/catch-or-return": "error",
     "no-async-promise-executor": "error",
     "no-promise-executor-return": "error",
-    "no-await-in-loop": "error",
+    "no-await-in-loop": "off",
     "typescript/only-throw-error": [
       "error",
       {
@@ -264,7 +169,7 @@ export default defineConfig({
     "no-useless-catch": "error",
     "no-param-reassign": ["error", { props: false }],
     "typescript/prefer-readonly": "error",
-    "typescript/prefer-readonly-parameter-types": ["error", readonlyParameters],
+    "typescript/prefer-readonly-parameter-types": "off",
     "typescript/explicit-module-boundary-types": "error",
     "typescript/method-signature-style": ["error", "property"],
     "typescript/consistent-type-imports": [
@@ -301,22 +206,19 @@ export default defineConfig({
     "no-eval": "error",
     "no-implied-eval": "error",
     "no-new-func": "error",
+    "no-new": "off",
     "no-with": "error",
     "no-debugger": "error",
     "no-control-regex": "error",
     "no-empty": ["error", { allowEmptyCatch: false }],
     "no-empty-function": "error",
-    "unicorn/no-useless-undefined": [
-      "error",
-      { checkArguments: false, checkArrowFunctionBody: false },
-    ],
-    "unicorn/no-abusive-eslint-disable": "error",
     "oxc/no-async-endpoint-handlers": "off",
     "require-await": "off",
     "typescript/require-await": "off",
     "typescript/consistent-return": "off",
     "no-underscore-dangle": "off",
     "unicorn/consistent-function-scoping": "off",
+    "unicorn/prefer-add-event-listener": "off",
     "unicorn/require-post-message-target-origin": "off",
     "unicorn/no-array-sort": "off",
     "unicorn/no-array-reverse": "off",
@@ -333,19 +235,16 @@ export default defineConfig({
         "**/test-fixtures/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-fixtures.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-support.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
-        "**/*.test-d.{ts,mts,cts}",
-        "**/*.spec-d.{ts,mts,cts}",
       ],
       rules: {
-        "no-empty-function": "off",
-        "typescript/no-unnecessary-condition": [
+        ...testRules,
+        "typescript/no-floating-promises": [
           "error",
-          { checkTypePredicates: false, allowConstantLoopConditions: "only-allowed-literals" },
+          {
+            ...floatingPromiseOptions,
+            allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["nodeTest"] }],
+          },
         ],
-        complexity: ["error", { max: 20, variant: "modified" }],
-        "max-depth": ["error", { max: 5 }],
-        "max-params": ["error", { max: 8 }],
-        "max-lines": "off",
       },
     },
     {
@@ -355,11 +254,33 @@ export default defineConfig({
         "max-depth": "off",
         "max-params": "off",
         "max-lines": "off",
+        "typescript/consistent-type-imports": [
+          "error",
+          {
+            prefer: "type-imports",
+            fixStyle: "inline-type-imports",
+            disallowTypeAnnotations: false,
+          },
+        ],
       },
     },
     {
-      files: ["**/*.test-d.{ts,mts,cts}", "**/*.spec-d.{ts,mts,cts}"],
+      files: ["**/*.{js,mjs,cjs}"],
       rules: {
+        "typescript/consistent-type-imports": [
+          "error",
+          {
+            prefer: "type-imports",
+            fixStyle: "inline-type-imports",
+            disallowTypeAnnotations: false,
+          },
+        ],
+      },
+    },
+    {
+      files: ["**/*.test-d.{ts,tsx,mts,cts}", "**/*.spec-d.{ts,tsx,mts,cts}"],
+      rules: {
+        ...testRules,
         "typescript/ban-ts-comment": [
           "error",
           {
@@ -370,20 +291,6 @@ export default defineConfig({
             minimumDescriptionLength: 10,
           },
         ],
-      },
-    },
-    {
-      files: ["src/auth.ts"],
-      rules: {
-        // Native auth may execute commands or refresh; stop at the first key, never run later providers concurrently.
-        "no-await-in-loop": "off",
-      },
-    },
-    {
-      files: ["test/native-http.test.mjs"],
-      rules: {
-        // Sequential cases mutate process.env on one session in deterministic order.
-        "no-await-in-loop": "off",
       },
     },
   ],

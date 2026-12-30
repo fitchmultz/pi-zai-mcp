@@ -17,7 +17,9 @@ function hasSessionRegistry(host: object): host is { [STATE_KEY]: SessionRegistr
   }
   const state = host[STATE_KEY];
   return (
-    isRecord(state) && state.sessions instanceof WeakMap && state.warnedSessions instanceof WeakSet
+    isRecord(state) &&
+    state["sessions"] instanceof WeakMap &&
+    state["warnedSessions"] instanceof WeakSet
   );
 }
 

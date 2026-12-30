@@ -30,6 +30,7 @@ jobs:
   quality:
     name: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,9 +39,23 @@ jobs:
         with:
           node-version: "26.15.1"
       - name: Use the repository package manager
-        run: npm install --global "$(node -p 'require("./package.json").packageManager')"
+        shell: bash
+        run: |
+          set -euo pipefail
+          PM="$(node -e '
+            const pm = require("./package.json").packageManager;
+            if (typeof pm !== "string" || !/^npm@(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(pm)) {
+              console.error("Invalid packageManager: " + String(pm));
+              process.exit(1);
+            }
+            process.stdout.write(pm);
+          ')"
+          npm_config_ignore_scripts=true npm install --global --ignore-scripts "$PM"
       - name: Audit production lockfile dependencies
-        run: npm audit --omit=dev --package-lock-only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit --omit=dev --package-lock-only
       - name: Install ShellCheck and actionlint
         shell: bash
         run: |
@@ -64,14 +79,23 @@ jobs:
               ;;
           esac
           workdir="$(mktemp -d "${RUNNER_TEMP}/workflow-linters.XXXXXXXX")"
-          trap 'rm -rf "$workdir"' EXIT
-          trap 'exit 130' INT
-          trap 'exit 143' TERM
+          cleanup() {
+            trap - EXIT INT TERM HUP
+            rm -rf -- "$workdir"
+          }
+          trap cleanup EXIT
+          trap 'cleanup; exit 129' HUP
+          trap 'cleanup; exit 130' INT
+          trap 'cleanup; exit 143' TERM
           shellcheck_archive="shellcheck-v0.12.0.linux.${shellcheck_arch}.tar.xz"
           actionlint_archive="actionlint_1.7.12_linux_${actionlint_arch}.tar.gz"
-          curl -fsSL --retry 3 -o "${workdir}/${shellcheck_archive}" \
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 2 \
+            -o "${workdir}/${shellcheck_archive}" \
             "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/${shellcheck_archive}"
-          curl -fsSL --retry 3 -o "${workdir}/${actionlint_archive}" \
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 2 \
+            -o "${workdir}/${actionlint_archive}" \
             "https://github.com/rhysd/actionlint/releases/download/v1.7.12/${actionlint_archive}"
           (
             cd "$workdir"
@@ -80,17 +104,34 @@ jobs:
           )
           install_dir="${RUNNER_TEMP}/workflow-linters-bin"
           mkdir -p "$install_dir"
-          tar -xf "${workdir}/${shellcheck_archive}" -C "$install_dir" --strip-components=1 shellcheck-v0.12.0/shellcheck
-          tar -xf "${workdir}/${actionlint_archive}" -C "$install_dir" actionlint
+          tar --no-same-owner -xf "${workdir}/${shellcheck_archive}" -C "$install_dir" --strip-components=1 shellcheck-v0.12.0/shellcheck
+          tar --no-same-owner -xf "${workdir}/${actionlint_archive}" -C "$install_dir" actionlint
           printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
-      - name: Check GitHub Actions workflows
+      - name: Check GitHub Actions workflows, shell scripts, and baseline gates
         shell: bash
         run: |
           set -euo pipefail
           shellcheck_bin="$(command -v shellcheck)"
-          actionlint -shellcheck "$shellcheck_bin" \
+          actionlint_bin="$(command -v actionlint)"
+          "$shellcheck_bin" --version
+          "$actionlint_bin" -version
+          "$shellcheck_bin" -- tools/check-size.sh
+          strict_workflows=()
+          for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+            if [[ -e "$wf" && "$wf" != ".github/workflows/npm-version.yml" ]]; then
+              strict_workflows+=("$wf")
+            fi
+          done
+          if [[ "${#strict_workflows[@]}" -eq 0 ]]; then
+            printf 'No strict workflow files found.\n' >&2
+            exit 1
+          fi
+          "$actionlint_bin" -shellcheck "$shellcheck_bin" "${strict_workflows[@]}"
+          "$actionlint_bin" -shellcheck "$shellcheck_bin" \
             -ignore 'unexpected key "queue" for "concurrency" section' \
-            .github/workflows/*.yml
+            .github/workflows/npm-version.yml
+          sh tools/check-size.sh --root . --record .fitchhub/standards-record.json
+          node tools/check-waivers.mjs
 
   compatibility:
     uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main

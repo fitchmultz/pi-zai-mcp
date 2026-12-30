@@ -32,6 +32,7 @@ jobs:
   audit:
     name: Audit a fresh consumer of the retained package
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,15 +46,24 @@ jobs:
           check-latest: true
           package-manager-cache: false
       - name: Use the reviewed npm
+        shell: bash
         run: |
           set -euo pipefail
-          PM="$(node -p 'require("./automation/package.json").packageManager')"
-          npm exec --yes --package="$PM" -- npm install --global "$PM"
+          PM="$(node -e '
+            const pm = require("./automation/package.json").packageManager;
+            if (typeof pm !== "string" || !/^npm@(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(pm)) {
+              console.error("Invalid packageManager: " + String(pm));
+              process.exit(1);
+            }
+            process.stdout.write(pm);
+          ')"
+          npm_config_ignore_scripts=true npm exec --yes --package="$PM" -- npm install --global --ignore-scripts "$PM"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-candidate-${{ inputs.source-ref }}
           path: ${{ runner.temp }}/npm-candidate
       - name: Verify and audit the retained candidate
+        shell: bash
         env:
           SOURCE_REF: ${{ inputs.source-ref }}
           RELEASE_SOURCE: ${{ inputs.release-source }}
@@ -98,3 +108,4 @@ jobs:
           name: zai-consumer-audit-${{ inputs.source-ref }}
           path: ${{ runner.temp }}/zai-consumer-evidence
           if-no-files-found: warn
+          retention-days: 7

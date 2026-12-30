@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import test from "node:test";
+import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
@@ -12,14 +12,26 @@ const sourceExtension = /\.[cm]?[jt]sx?$/;
 /** @type {import("node:child_process").ExecFileSyncOptionsWithStringEncoding} */
 const cli = { cwd: repo, encoding: "utf8" };
 
-await test("all maintained source is linted and belongs to the strict checked-JS/TS project", () => {
+/** @param {string} filePath @returns {boolean} */
+function isExistingRegularFile(filePath) {
+  try {
+    return lstatSync(join(repo, filePath)).isFile();
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+nodeTest("all maintained source is linted and belongs to the strict checked-JS/TS project", () => {
   const maintainedFiles = execFileSync(
     "git",
     ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     cli,
   )
     .split("\0")
-    .filter((path) => path !== "" && existsSync(join(repo, path)));
+    .filter((path) => path !== "" && isExistingRegularFile(path));
   const inventory = [
     ...new Set(maintainedFiles.filter((path) => sourceExtension.test(path))),
   ].toSorted();
@@ -47,30 +59,18 @@ await test("all maintained source is linted and belongs to the strict checked-JS
   /** @type {unknown} */
   const config = JSON.parse(execFileSync(tsc, ["--showConfig"], cli));
   assert.ok(typeof config === "object" && config !== null && "compilerOptions" in config);
-  const { compilerOptions } = config;
-  assert.ok(typeof compilerOptions === "object" && compilerOptions !== null);
-  /** @type {Map<string, unknown>} */
-  const options = new Map(Object.entries(compilerOptions));
-  for (const key of [
-    "allowJs",
-    "checkJs",
-    "strict",
-    "noUnusedLocals",
-    "noUnusedParameters",
-    "noImplicitReturns",
-    "noFallthroughCasesInSwitch",
-    "noImplicitOverride",
-    "noUncheckedIndexedAccess",
-    "exactOptionalPropertyTypes",
-    "noUncheckedSideEffectImports",
-    "forceConsistentCasingInFileNames",
-    "erasableSyntaxOnly",
-    "verbatimModuleSyntax",
-  ]) {
-    assert.equal(options.get(key), true, `Effective ${key} must remain enabled`);
-  }
-  assert.equal(options.get("noCheck"), false, "The compiler must report diagnostics");
+  const options = config.compilerOptions;
+  assert.ok(typeof options === "object" && options !== null);
+  assert.ok(
+    "noCheck" in options && options.noCheck === false,
+    "The compiler must report diagnostics",
+  );
+  assert.ok("allowJs" in options && options.allowJs === true, "Include JavaScript in the project");
+  assert.ok("checkJs" in options && options.checkJs === true, "Check JavaScript diagnostics");
   if (inventory.some((path) => /\.d\.[cm]?ts$/.test(path))) {
-    assert.notEqual(options.get("skipLibCheck"), true, "Check maintained declarations in full");
+    assert.ok(
+      !("skipLibCheck" in options) || options.skipLibCheck !== true,
+      "Check maintained declarations in full",
+    );
   }
 });

@@ -261,7 +261,7 @@ export async function readStatusEntries(session, notifications) {
  */
 export async function readServerStatus(session, notifications, id = "search") {
   const entries = await readStatusEntries(session, notifications);
-  const entry = entries.find((value) => value.id === id);
+  const entry = entries.find((value) => value["id"] === id);
   assert.ok(entry !== undefined);
   return entry;
 }

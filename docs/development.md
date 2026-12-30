@@ -12,6 +12,8 @@ export Z_AI_API_KEY="your_z_ai_api_key"
 pi -e .
 ```
 
+The repository `.npmrc` sets `ignore-scripts=true` so dependency installs do not execute untrusted package lifecycle scripts by default.
+
 For isolated install-path checks without mutating another project's `.pi/settings.json`:
 
 ```bash
@@ -28,10 +30,14 @@ Tested against [supported Pi hosts](reference.md) (official Pi and `fitchmultz/p
 
 ```bash
 npm run format
-npm run check:static   # lint + directive policy, format:check, scope tests, unit contracts, pack dry-run
-npm run check:runtime  # typecheck + native HTTP and offline vision runtime suites
-npm run check          # check:static + check:runtime (aliased by check:compat)
-npm run ci             # check + production npm audit --omit=dev
+npm run check:size       # file byte and line limits against .fitchhub/standards-record.json
+npm run check:waivers    # standards record validation + removalCommand probes
+npm run check:workflows  # GitHub Actions SHA pin, digest, and concurrency invariants (YAML AST)
+npm run pack:check       # packed-tarball allowlist, shipped-import audit, byte parity, and clean consumer typecheck
+npm run check:static     # size, waivers, workflows, lint/directive policy, format:check, quality/unit tests, pack:check
+npm run check:runtime    # typecheck + native HTTP and offline vision runtime suites
+npm run check            # check:static + check:runtime (aliased by check:compat)
+npm run ci               # check + production npm audit --omit=dev
 ```
 
 Run with an empty HOME/agent profile. `npm run check` (`check:compat`) exercises all five split extension resources, auth precedence, loopback HTTP MCP (bounded spill files, expired-session recovery without replay, `/zai-mcp-status`), and the real bundled vision child with intercepted `fetch` and denied network (credential/env isolation, `ctx.cwd` path resolution, stderr draining, and child exit before releasing the queue after cancel/timeout).
@@ -57,26 +63,22 @@ The extension uses the [MCP v2 client](https://ts.sdk.modelcontextprotocol.io/v2
 
 ## Strict Oxlint and Oxfmt
 
-Adopted [Agentic Engineering Baseline v1.5](https://fitchhub.com/standards/agent-baseline/v1.5.md) and [Strict Oxlint and Oxfmt v6.2](https://fitchhub.com/standards/oxlint-oxfmt/v6.2.md). This package owns the Pi entrypoints in `extensions/`, the runtime and vision preload in `src/`, `scripts/`, `test/`, root tool configuration, and `.github/workflows/`. Targets are official Pi and Fitch Pi on Apple Silicon macOS, Linux, and Android/Termux. Windows is best effort without CI.
+This repository follows the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md) and [Strict Oxlint and Oxfmt](https://fitchhub.com/standards/oxlint-oxfmt.md). The machine-readable repository record at [`.fitchhub/standards-record.json`](../.fitchhub/standards-record.json) is the single source of truth for pinned standard versions (`agent-baseline` v1.8 and `oxlint-oxfmt` v6.4) and active standing waivers (including expiry dates and executable removal probes verified by `npm run check:waivers`).
 
-The root [NodeNext project](../tsconfig.json) checks the TypeScript sources and JavaScript against the pinned `@types/node` declarations. [Oxlint](../oxlint.config.ts) keeps the Node plugin, readonly parameter checks, strict void returns, rejection checks, unknown string conversion, and control-regex checks beyond the v6.2 Appendix A base profile (`no-param-reassign: { props: false }`, `import/no-cycle: { ignoreTypes: true }`, `unicorn/require-post-message-target-origin: "off"`, and structural caps `15/4/7/1000` in production and `20/5/8` with `max-lines: "off"` and `no-empty-function: "off"` in runtime and type tests). Test limits include helpers and fixtures. Await `node:test` registrations and nested tests; there are no safe-call exemptions. Only `*.test-d` and `*.spec-d` type tests may use a described `@ts-expect-error`.
+- **Scope and type/lint enforcement:** `tsconfig.json` (NodeNext, `checkJs: true`), `oxlint.config.ts` (type-aware, `--deny-warnings`), and `.oxfmtrc.json` cover all repository JavaScript and TypeScript under `extensions/`, `src/`, `scripts/`, `tools/`, `test/`, and `oxlint.config.ts` (enforced by `test/quality-language.test.mjs`). The package ships sources directly with zero handwritten `.d.ts` files. `scripts/check-lint-directives.mjs` scans the Git source inventory, restricts inline lint suppressions to standalone single-rule `// oxlint-disable-next-line <rule> -- <specific reason>` comments (with unused directives rejected by Oxlint), and limits compiler suppressions to described `@ts-expect-error` assertions in dedicated `*.test-d` or `*.spec-d` files.
+- **Packed consumer verification:** `scripts/check-packed-consumer.mjs` packs the tarball with `--ignore-scripts`, enforces a strict file allowlist (`package.json`, `README.md`, `LICENSE`, `CHANGELOG.md`, `extensions/**`, and `src/**` with zero `.d.*ts` files, `node_modules/`, or dotfile segments), unpacks into a clean temporary consumer directory, confirms extension entrypoint bytes match repository sources, audits every shipped source file with `oxc-parser` so non-relative imports resolve only to `node:*`, `dependencies`, or `peerDependencies`, and typechecks the unpacked package against installed host peer types.
+- **Workflow and shell checks:** `.github/workflows/pi-compatibility.yml`'s `quality` job runs the production lockfile audit, `shellcheck -- tools/check-size.sh`, `tools/check-size.sh`, `tools/check-waivers.mjs`, and `actionlint` with checksum-verified binaries; `scripts/check-workflow-pins.mjs` (`npm run check:workflows`, backed by the `yaml` parser) runs in the `static` job via `npm run check:static` right after `npm ci --ignore-scripts`. `actionlint` runs strictly across workflows except for the narrow `concurrency.queue` ignore scoped exclusively to `.github/workflows/npm-version.yml`:
 
-Verified on the v1.5 and v6.2 upgrade (2026-12-27): `npm ci --ignore-scripts` resolved Oxlint 1.99.0, tsrs 7.1.0, Oxfmt 0.84.0, and TypeScript 7.1.2 with npm 12.2.3. `npm run check:static` (`lint`, `format:check`, `test:quality`, `test:unit`, `pack:check`) and `npm run typecheck` passed. The [scope test](../test/quality-language.test.mjs) compared Git paths with `oxlint --debug=files .` and `tsc --listFilesOnly` and inspected `tsc --showConfig`: all 26 maintained JS/TS files matched (18 production files: 15 TS and 3 JS; 8 test-only JS files).
-
-This package ships sources directly: no build, generation, starter templates, handwritten declarations, or bulk suppressions. [Oxfmt](../.oxfmtrc.json) owns supported files (including `package.json` key sorting via `sortPackageJson: true`) except npm's lockfile. `skipLibCheck` isolates upstream declarations (including Pi AI's JSON imports without NodeNext attributes, TS1543). Check any future handwritten declarations in full. The [compatibility workflow](../.github/workflows/pi-compatibility.yml) requires the `quality` job (production lockfile audit plus checksum-verified `shellcheck` and `actionlint` workflow checks), the static lane, and both hosts' runtime checks; release qualification verifies the packed consumer.
-
-Third-party GitHub Actions in `.github/workflows/` are pinned to full commit SHAs. First-party reusable workflows in `fitchmultz/.github/.github/workflows/*.yml@main` stay at `@main` because they resolve `job.workflow_sha` internally to bind the shared automation revision. Workflow verification runs in `.github/workflows/pi-compatibility.yml` (rather than shared `baseline.yml`, which enforces zero inline lint directives and omits the `queue` ignore) and locally via `shellcheck_bin="$(command -v shellcheck)" && actionlint -shellcheck "$shellcheck_bin" -ignore 'unexpected key "queue" for "concurrency" section' .github/workflows/*.yml` so a missing `shellcheck` binary fails closed. The narrow `-ignore` tool-level exception covers `concurrency.queue: max` in `.github/workflows/npm-version.yml`, which GitHub Actions supports but actionlint 1.7.12 does not yet recognize.
-
-### Code quality exceptions
-
-The [comment checker](../scripts/check-lint-directives.mjs) requires a specific `-- QX-ID: reason` on a named next-line exception. The repository scan rejects stale, duplicated, or moved approvals; Oxlint independently rejects unused directives. Review both active exceptions (`QX-001` and `QX-002`) by 2027-03-26 or sooner if the SDK, lint options, or ownership changes. `QX-003` (`no-param-reassign` `owner` override in `src/index.ts` and `src/connections.ts`) was retired in the v6.2 upgrade once `no-param-reassign` moved to `{ props: false }`.
-
-| ID       | Scope & rationale                                                                                                                                                                                                                                                                                               |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QX-001` | `unicorn/prefer-add-event-listener` only on the two `Client.onclose` assignments in `src/connections.ts`: MCP client 2.6.0 exposes a callback, not `EventTarget`. The first observes actual child exit; the second chains it before invalidating the connection. Native vision and HTTP tests cover both paths. |
-| `QX-002` | `no-await-in-loop` off in `src/auth.ts` and `test/native-http.test.mjs`: auth stops at the first resolved key without invoking later provider commands, and native HTTP credential/error scenarios mutate `process.env` in deterministic order.                                                                 |
-
-Remove `QX-001` when the SDK provides an event listener or equivalent close subscription. Remove `QX-002` per file when ordered credential resolution or shared environment changes no longer require sequential awaits.
+```bash
+shellcheck_bin="$(command -v shellcheck)"
+actionlint -shellcheck "$shellcheck_bin" \
+  .github/workflows/npm-release.yml \
+  .github/workflows/pi-compatibility.yml \
+  .github/workflows/release-consumer-audit.yml
+actionlint -shellcheck "$shellcheck_bin" \
+  -ignore 'unexpected key "queue" for "concurrency" section' \
+  .github/workflows/npm-version.yml
+```
 
 ## Automatic npm releases
 

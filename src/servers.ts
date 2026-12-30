@@ -20,13 +20,15 @@ export function visionCompletionsUrl(
   platform: ZaiPlatform,
 ): string {
   let mode: string = platform;
-  if (env.Z_AI_MODE !== undefined && env.Z_AI_MODE !== "") {
-    mode = env.Z_AI_MODE;
+  const zaiMode = env["Z_AI_MODE"];
+  if (zaiMode !== undefined && zaiMode !== "") {
+    mode = zaiMode;
   }
-  if (env.PLATFORM_MODE !== undefined && env.PLATFORM_MODE !== "") {
-    mode = env.PLATFORM_MODE;
+  const platformMode = env["PLATFORM_MODE"];
+  if (platformMode !== undefined && platformMode !== "") {
+    mode = platformMode;
   }
-  let baseUrl = env.Z_AI_BASE_URL;
+  let baseUrl = env["Z_AI_BASE_URL"];
   if (baseUrl === undefined || baseUrl === "") {
     baseUrl = "https://open.bigmodel.cn/api/paas/v4/";
   }
@@ -103,13 +105,14 @@ function visionEnvironment(): Record<string, string> {
       env[key] = value;
     }
   }
-  if (env.Z_AI_BASE_URL !== undefined && env.Z_AI_BASE_URL.length > 0) {
-    env.Z_AI_BASE_URL = `${env.Z_AI_BASE_URL.replace(/\/+$/, "")}/`;
+  const baseUrl = env["Z_AI_BASE_URL"];
+  if (baseUrl !== undefined && baseUrl.length > 0) {
+    env["Z_AI_BASE_URL"] = `${baseUrl.replace(/\/+$/, "")}/`;
   }
-  const model = env.Z_AI_VISION_MODEL ?? "";
+  const model = env["Z_AI_VISION_MODEL"] ?? "";
   return {
     ...env,
-    ...visionModelSettings(model, process.env.Z_AI_VISION_REASONING_EFFORT),
+    ...visionModelSettings(model, process.env["Z_AI_VISION_REASONING_EFFORT"]),
   };
 }
 
@@ -121,8 +124,8 @@ function visionModelSettings(model: string, effort: string | undefined): Record<
     throw new Error("Z_AI_VISION_REASONING_EFFORT must be one of: low, high, max.");
   }
   return {
-    Z_AI_VISION_MODEL_TEMPERATURE: process.env.Z_AI_VISION_MODEL_TEMPERATURE ?? "1",
-    Z_AI_VISION_MODEL_TOP_P: process.env.Z_AI_VISION_MODEL_TOP_P ?? "0.95",
+    Z_AI_VISION_MODEL_TEMPERATURE: process.env["Z_AI_VISION_MODEL_TEMPERATURE"] ?? "1",
+    Z_AI_VISION_MODEL_TOP_P: process.env["Z_AI_VISION_MODEL_TOP_P"] ?? "0.95",
     ...(effort === undefined ? {} : { Z_AI_VISION_REASONING_EFFORT: effort }),
   };
 }
@@ -131,10 +134,11 @@ function resolveVisionServerCommand(): { command: string; args: string[] } {
   const packageJsonPath = require.resolve(`${VISION_MCP_PACKAGE}/package.json`);
   const packageRoot = dirname(packageJsonPath);
   const packageJson: unknown = require(packageJsonPath);
-  if (!isRecord(packageJson) || !isRecord(packageJson.bin)) {
+  const bin = isRecord(packageJson) ? packageJson["bin"] : undefined;
+  if (!isRecord(bin)) {
     throw new Error(`${VISION_MCP_PACKAGE} does not declare its binary.`);
   }
-  const binPath = packageJson.bin[VISION_MCP_BIN];
+  const binPath = bin[VISION_MCP_BIN];
   if (typeof binPath !== "string" || binPath.length === 0) {
     throw new Error(`${VISION_MCP_PACKAGE} does not declare the ${VISION_MCP_BIN} binary.`);
   }

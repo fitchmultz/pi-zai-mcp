@@ -37,21 +37,36 @@ function firstTextContent(result: TextResult): string {
 }
 
 function displayText(raw: string): { text: string; language?: string | undefined } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { text: raw };
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed === "string") {
-      return displayText(parsed);
+  let current = raw;
+  while (true) {
+    const trimmed = current.trim();
+    if (trimmed.length === 0) {
+      return { text: current };
     }
-    return { text: JSON.stringify(parsed, null, 2), language: "json" };
-  } catch {
-    return {
-      text: raw,
-      language: trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : undefined,
-    };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return {
+          text: current,
+          language: trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : undefined,
+        };
+      }
+      throw error;
+    }
+    if (typeof parsed === "string") {
+      current = parsed;
+      continue;
+    }
+    try {
+      return { text: JSON.stringify(parsed, null, 2), language: "json" };
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return { text: current };
+      }
+      throw error;
+    }
   }
 }
 
@@ -74,13 +89,18 @@ function resultDetails(value: unknown): Readonly<{
   file: string | undefined;
 }> {
   const raw = isRecord(value) ? value : {};
-  const truncation = isRecord(raw.truncated) ? raw.truncated : {};
+  const rawTruncated = raw["truncated"];
+  const truncation = isRecord(rawTruncated) ? rawTruncated : {};
+  const server = raw["server"];
+  const tool = raw["tool"];
+  const progress = raw["progress"];
+  const file = truncation["file"];
   return {
-    server: typeof raw.server === "string" ? raw.server : undefined,
-    tool: typeof raw.tool === "string" ? raw.tool : undefined,
-    progress: typeof raw.progress === "string" ? raw.progress : undefined,
-    truncated: truncation.truncated === true,
-    file: typeof truncation.file === "string" ? truncation.file : undefined,
+    server: typeof server === "string" ? server : undefined,
+    tool: typeof tool === "string" ? tool : undefined,
+    progress: typeof progress === "string" ? progress : undefined,
+    truncated: truncation["truncated"] === true,
+    file: typeof file === "string" ? file : undefined,
   };
 }
 
@@ -247,7 +267,7 @@ function buildArgs(
 }
 
 export function zreadArgs(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const action = stringValue(params.action);
+  const action = stringValue(params["action"]);
   requireParam(params, "repo_name", action);
   const args = buildArgs(action, params, ZREAD_ACTION_ARGS);
   if (args !== undefined) {
@@ -260,8 +280,11 @@ function isHttpUrl(value: string): boolean {
   try {
     const { protocol } = new URL(value);
     return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -288,7 +311,7 @@ export function visionArgs(
   params: Readonly<Record<string, unknown>>,
   cwd: string,
 ): Record<string, unknown> {
-  const action = stringValue(params.action);
+  const action = stringValue(params["action"]);
   const args = buildArgs(action, params, VISION_ACTION_ARGS);
   if (args === undefined) {
     throw new Error(`Unsupported vision action '${action}'.`);
@@ -306,10 +329,10 @@ export function visionArgs(
 
 export function searchArgs(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return {
-    search_query: params.query,
-    search_domain_filter: params.domain_filter,
-    search_recency_filter: params.recency_filter,
-    content_size: params.content_size ?? "high",
-    location: params.location,
+    search_query: params["query"],
+    search_domain_filter: params["domain_filter"],
+    search_recency_filter: params["recency_filter"],
+    content_size: params["content_size"] ?? "high",
+    location: params["location"],
   };
 }

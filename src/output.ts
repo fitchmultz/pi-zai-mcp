@@ -11,45 +11,62 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord, stringValue } from "./tools.ts";
 
 function unwrapJsonString(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('"')) {
-    return text;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return typeof parsed === "string" ? unwrapJsonString(parsed) : text;
-  } catch {
-    return text;
+  let current = text;
+  while (true) {
+    const trimmed = current.trim();
+    if (!trimmed.startsWith('"')) {
+      return current;
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "string") {
+        return current;
+      }
+      current = parsed;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return current;
+      }
+      throw error;
+    }
   }
 }
 
 function summarizeResource(resource: Readonly<Record<string, unknown>>): string {
-  const label = `[Resource: ${stringValue(resource.uri, "unknown")}]`;
-  return typeof resource.text === "string" ? `${label}\n${unwrapJsonString(resource.text)}` : label;
+  const label = `[Resource: ${stringValue(resource["uri"], "unknown")}]`;
+  const text = resource["text"];
+  return typeof text === "string" ? `${label}\n${unwrapJsonString(text)}` : label;
 }
 
 function summarizeContentItem(value: unknown): string {
   if (!isRecord(value)) {
     return stringValue(value);
   }
-  switch (value.type) {
-    case "text":
-      if (typeof value.text === "string") {
-        return unwrapJsonString(value.text);
+  switch (value["type"]) {
+    case "text": {
+      const text = value["text"];
+      if (typeof text === "string") {
+        return unwrapJsonString(text);
       }
       break;
-    case "image":
-      if (typeof value.mimeType === "string") {
-        return `[Image result: ${value.mimeType}, ${typeof value.data === "string" ? value.data.length : 0} base64 chars]`;
+    }
+    case "image": {
+      const mimeType = value["mimeType"];
+      const data = value["data"];
+      if (typeof mimeType === "string") {
+        return `[Image result: ${mimeType}, ${typeof data === "string" ? data.length : 0} base64 chars]`;
       }
       break;
-    case "resource":
-      if (isRecord(value.resource)) {
-        return summarizeResource(value.resource);
+    }
+    case "resource": {
+      const resource = value["resource"];
+      if (isRecord(resource)) {
+        return summarizeResource(resource);
       }
       break;
+    }
     case "resource_link":
-      return `[Resource link: ${stringValue(value.name ?? value.uri, "unknown")}] ${stringValue(value.uri)}`;
+      return `[Resource link: ${stringValue(value["name"] ?? value["uri"], "unknown")}] ${stringValue(value["uri"])}`;
     default:
       break;
   }
@@ -62,16 +79,28 @@ function mirrorsStructuredContent(
   structuredContent: unknown,
 ): boolean {
   // MCP servers can mirror structured data into a text block for older clients.
-  if (structuredContent === undefined || !isRecord(item) || item.type !== "text") {
+  if (structuredContent === undefined || !isRecord(item) || item["type"] !== "text") {
     return false;
   }
   if (isRecord(structuredContent) && !text.trimStart().startsWith("{")) {
     return false;
   }
+  let parsed: unknown;
   try {
-    return isDeepStrictEqual(JSON.parse(text), structuredContent);
-  } catch {
-    return false;
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return false;
+    }
+    throw error;
+  }
+  try {
+    return isDeepStrictEqual(parsed, structuredContent);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -80,13 +109,13 @@ export function summarizeMcpResult(result: unknown): string {
     return stringValue(result);
   }
   const parts: string[] = [];
-  if (result.isError === true) {
+  if (result["isError"] === true) {
     parts.push("[MCP tool reported an error]");
   }
-  const structuredContent = result.structuredContent;
+  const structuredContent = result["structuredContent"];
   let hasStructuredText = false;
-  if (Array.isArray(result.content)) {
-    for (const item of result.content) {
+  if (Array.isArray(result["content"])) {
+    for (const item of result["content"]) {
       const text = summarizeContentItem(item);
       parts.push(text);
       hasStructuredText ||= mirrorsStructuredContent(item, text, structuredContent);
@@ -142,23 +171,54 @@ export async function truncateForTool(
   };
 }
 
+function reportSpillCleanupFailure(
+  operation: "close" | "remove",
+  path: string,
+  error: unknown,
+): void {
+  const name = error instanceof Error ? error.name : "UnknownError";
+  const code = isRecord(error) ? error["code"] : undefined;
+  const label = typeof code === "string" ? `${name}, ${code}` : name;
+  try {
+    process.stderr.write(
+      `Z.ai MCP failed to ${operation} spill ${JSON.stringify(path)} (${label}).\n`,
+    );
+  } catch {
+    // An unavailable diagnostic stream must not replace the original spill error.
+  }
+}
+
+async function writePrivateFile(
+  file: string,
+  text: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const handle = await open(file, "wx", 0o600);
+  try {
+    await handle.chmod(0o600);
+    await handle.writeFile(text, { encoding: "utf8", signal });
+  } catch (error) {
+    await handle.close().catch((cleanupError: unknown) => {
+      reportSpillCleanupFailure("close", file, cleanupError);
+    });
+    throw error;
+  }
+  await handle.close();
+}
+
 async function saveOutput(text: string, signal: AbortSignal | undefined): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "pi-zai-mcp-"));
   const file = join(dir, "output.txt");
   try {
     await chmod(dir, 0o700);
     signal?.throwIfAborted();
-    const handle = await open(file, "wx", 0o600);
-    try {
-      await handle.chmod(0o600);
-      await handle.writeFile(text, { encoding: "utf8", signal });
-    } finally {
-      await handle.close();
-    }
+    await writePrivateFile(file, text, signal);
     signal?.throwIfAborted();
     return file;
   } catch (error) {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch((cleanupError: unknown) => {
+      reportSpillCleanupFailure("remove", dir, cleanupError);
+    });
     throw error;
   }
 }

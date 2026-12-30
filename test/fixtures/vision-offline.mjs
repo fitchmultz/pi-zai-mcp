@@ -10,8 +10,8 @@ import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { syncBuiltinESMExports } from "node:module";
 
 const preloadParams = new URL(import.meta.url).searchParams;
-const serverName = preloadParams.get("serverName") ?? process.env.SERVER_NAME;
-const markerLogPath = preloadParams.get("logPath") ?? process.env.ZAI_MCP_LOG_PATH;
+const serverName = preloadParams.get("serverName") ?? process.env["SERVER_NAME"];
+const markerLogPath = preloadParams.get("logPath") ?? process.env["ZAI_MCP_LOG_PATH"];
 if (serverName === "fixture-flood-stderr") {
   // Verify high-volume child stderr drains cleanly without pipe backpressure or output leaks.
   /** @type {Promise<void>} */
@@ -121,7 +121,7 @@ globalThis.fetch = (input, options) => {
   } else {
     url = input.toString();
   }
-  const key = process.env.Z_AI_API_KEY;
+  const key = process.env["Z_AI_API_KEY"];
   assert.ok(key !== undefined);
   const receipt = {
     url,
@@ -136,7 +136,7 @@ globalThis.fetch = (input, options) => {
     maxTokens: body.max_tokens,
     temperature: body.temperature,
     topP: body.top_p,
-    logPath: process.env.ZAI_MCP_LOG_PATH ?? null,
+    logPath: process.env["ZAI_MCP_LOG_PATH"] ?? null,
     thinking: "thinking" in body ? body.thinking : undefined,
     reasoningEffort: "reasoning_effort" in body ? body.reasoning_effort : undefined,
   };

@@ -14,10 +14,10 @@ import { isRecord } from "./tools.ts";
 
 const require = createRequire(import.meta.url);
 const packageJson: unknown = require("../package.json");
-if (!isRecord(packageJson) || typeof packageJson.version !== "string") {
+if (!isRecord(packageJson) || typeof packageJson["version"] !== "string") {
   throw new Error("Missing pi-zai-mcp package version.");
 }
-const EXTENSION_VERSION = packageJson.version;
+const EXTENSION_VERSION = packageJson["version"];
 const DEFAULT_TIMEOUT_MS = 300_000;
 const SHUTDOWN_TIMEOUT_MS = 1_000;
 
@@ -29,15 +29,28 @@ let mcpClientModule: McpClientModule | undefined;
 let mcpStdioModulePromise: Promise<McpStdioModule> | undefined;
 
 function loadMcpClientModule(): Promise<McpClientModule> {
-  mcpClientModulePromise ??= import("@modelcontextprotocol/client").then((module) => {
-    mcpClientModule = module;
-    return module;
-  });
+  mcpClientModulePromise ??= (async () => {
+    try {
+      const module = await import("@modelcontextprotocol/client");
+      mcpClientModule = module;
+      return module;
+    } catch (error) {
+      mcpClientModulePromise = undefined;
+      throw error;
+    }
+  })();
   return mcpClientModulePromise;
 }
 
 function loadMcpStdioModule(): Promise<McpStdioModule> {
-  mcpStdioModulePromise ??= import("@modelcontextprotocol/client/stdio");
+  mcpStdioModulePromise ??= (async () => {
+    try {
+      return await import("@modelcontextprotocol/client/stdio");
+    } catch (error) {
+      mcpStdioModulePromise = undefined;
+      throw error;
+    }
+  })();
   return mcpStdioModulePromise;
 }
 
@@ -51,7 +64,7 @@ function isStreamableHttpTransport(
 }
 
 function configuredTimeoutMs(): number {
-  const raw = process.env.Z_AI_MCP_TIMEOUT_MS;
+  const raw = process.env["Z_AI_MCP_TIMEOUT_MS"];
   if (raw === undefined || raw.length === 0) {
     return DEFAULT_TIMEOUT_MS;
   }
@@ -67,55 +80,73 @@ type PreparedConnection = Pick<Connection, "client" | "transport"> & {
 
 async function closeHttp(
   transport: StreamableHTTPClientTransport,
+  sessionId: string,
   terminateTimeoutMs: number,
   resumeSession?: PreparedConnection["resumeSession"],
 ): Promise<void> {
-  const { sessionId, protocolVersion } = transport;
-  let active = transport;
-  // On handshake failure MCP 2.6 has already closed the transport and aborted its DELETE signal.
-  if (sessionId !== undefined && resumeSession !== undefined) {
-    active = resumeSession(sessionId);
-    if (protocolVersion !== undefined) {
-      active.setProtocolVersion(protocolVersion);
+  const active = resumeSession?.(sessionId) ?? transport;
+  try {
+    if (active !== transport) {
+      const { protocolVersion } = transport;
+      if (protocolVersion !== undefined) {
+        active.setProtocolVersion(protocolVersion);
+      }
+      await active.start();
     }
-    await active.start();
+    await withAbort(active.terminateSession(), AbortSignal.timeout(terminateTimeoutMs), () => "");
+  } finally {
+    if (active !== transport) {
+      await active.close().catch(() => null);
+    }
   }
-  if (sessionId !== undefined) {
-    await withAbort(
-      active.terminateSession(),
-      AbortSignal.timeout(terminateTimeoutMs),
-      () => "",
-    ).catch(() => null);
-  }
-  await active.close().catch(() => null);
 }
 
-function ownConnection(connection: PreparedConnection): Connection {
+function ownConnection(connection: PreparedConnection, onClosed: () => void) {
   const { client, transport, resumeSession } = connection;
+  let connected = false;
+  let transportClosed = false;
   const ended = new Promise<void>((resolve) => {
-    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: The MCP Client exposes onclose, not an EventTarget.
-    client.onclose = resolve;
+    client.onclose = () => {
+      transportClosed = true;
+      resolve();
+      onClosed();
+    };
   });
+  const initialize = async (signal: AbortSignal, timeout: number) => {
+    await client.connect(transport, { signal, timeout });
+    connected = true;
+  };
   let closing: Promise<void> | undefined;
   const close = (terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS) => {
     closing ??= (async () => {
       if (isStreamableHttpTransport(transport)) {
-        return closeHttp(
-          transport,
-          terminateTimeoutMs,
-          client.transport === transport ? undefined : resumeSession,
-        );
+        const { sessionId } = transport;
+        if (sessionId !== undefined) {
+          // A failing initialize closes the SDK transport and aborts any DELETE using its signal.
+          await closeHttp(
+            transport,
+            sessionId,
+            terminateTimeoutMs,
+            connected && client.transport === transport ? undefined : resumeSession,
+          ).catch(() => null);
+        }
+        if (!transportClosed) {
+          await transport.close().catch(() => null);
+        }
+        return;
       }
       // SDK initialize failure may already clear pid while its child is still closing.
       const spawned = client.transport === transport;
-      await transport.close().catch(() => null);
+      await Promise.resolve()
+        .then(() => transport.close())
+        .catch(() => null);
       if (spawned) {
         await ended;
       }
     })();
     return closing;
   };
-  return { client, transport, close };
+  return { client, transport, initialize, close };
 }
 
 function invalidate(owner: ManagedServer, connection: Connection): void {
@@ -127,8 +158,12 @@ function invalidate(owner: ManagedServer, connection: Connection): void {
 
 async function disconnect(owner: ManagedServer, connection: Connection): Promise<void> {
   invalidate(owner, connection);
-  const closing = connection.close();
-  owner.disconnectPromise = closing;
+  const closing = Promise.resolve()
+    .then(() => connection.close())
+    .catch(() => undefined);
+  if (owner.closed !== true) {
+    owner.disconnectPromise = closing;
+  }
   try {
     await closing;
   } finally {
@@ -175,42 +210,38 @@ export async function connectWith(
   const initialize = async () => {
     await owner.disconnectPromise;
     throwIfAborted(combinedSignal, abortMessage());
-    const prepared = await createConnection(combinedSignal);
     await loadMcpClientModule();
-    connection = ownConnection(prepared);
-    // Credential providers may finish after the caller has already timed out.
-    if (combinedSignal.aborted) {
-      await connection.close();
-      throw new Error(abortMessage());
-    }
-    owner.connection = connection;
-    const current = connection;
-    const ended = connection.client.onclose;
-    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- QX-001: Chain the SDK onclose callback before invalidating this connection.
-    connection.client.onclose = () => {
-      ended?.();
-      if (owner.connection === current && owner.closed !== true) {
+    const prepared = await createConnection(combinedSignal);
+    const created = ownConnection(prepared, () => {
+      if (owner.connection === created && owner.closed !== true) {
         owner.lastError = "Z.AI MCP connection closed.";
       }
-      invalidate(owner, current);
-    };
-    await connection.client.connect(connection.transport, {
-      signal: combinedSignal,
-      timeout,
+      invalidate(owner, created);
     });
+    connection = created;
+    // Credential providers may finish after the caller has already timed out.
+    if (combinedSignal.aborted) {
+      await created.close().catch(() => null);
+      throw new Error(abortMessage());
+    }
+    owner.connection = created;
+    await created.initialize(combinedSignal, timeout);
     throwIfAborted(combinedSignal, abortMessage());
-    if (owner.closed === true || owner.connection !== connection) {
+    if (owner.closed === true || owner.connection !== created) {
       throw new Error("Z.AI MCP connection closed while connecting.");
     }
     owner.connectionStatus = "connected";
-    return connection.client;
+    return created.client;
   };
   const attempt = withAbort(initialize(), combinedSignal, abortMessage).catch(
     async (error: unknown) => {
-      if (connection !== undefined) {
-        await disconnect(owner, connection);
+      try {
+        if (connection !== undefined) {
+          await disconnect(owner, connection);
+        }
+      } finally {
+        owner.connectionStatus = owner.closed === true ? "disconnected" : "failed";
       }
-      owner.connectionStatus = owner.closed === true ? "disconnected" : "failed";
       throw error;
     },
   );
@@ -232,7 +263,9 @@ async function connect(
   const clientModule = await loadMcpClientModule();
   return connectWith(owner, signal, async (connectSignal) => {
     const { redact, remember } = createCredentialRedactor();
-    owner.redact = redact;
+    if (owner.closed !== true) {
+      owner.redact = redact;
+    }
     const auth = await getServiceAuth(registry, remember, connectSignal);
     if (auth === undefined) {
       throw new Error(
@@ -251,7 +284,7 @@ async function connect(
       };
     }
     const { StdioClientTransport } = await loadMcpStdioModule();
-    const configuredMode = owner.env.Z_AI_MODE;
+    const configuredMode = owner.env["Z_AI_MODE"];
     const env: Record<string, string> = {
       ...owner.env,
       Z_AI_MODE:
@@ -260,7 +293,7 @@ async function connect(
           : configuredMode,
       Z_AI_API_KEY: auth.key,
     };
-    env.Z_AI_VISION_CHAT_COMPLETIONS_URL = visionCompletionsUrl(env, auth.platform);
+    env["Z_AI_VISION_CHAT_COMPLETIONS_URL"] = visionCompletionsUrl(env, auth.platform);
     return {
       client,
       transport: new StdioClientTransport({
@@ -406,11 +439,13 @@ export async function closeServer(
   owner.closed = true;
   owner.controller?.abort();
   const connection = owner.connection;
+  const connecting = owner.connectPromise;
   const disconnecting = owner.disconnectPromise;
   owner.connection = undefined;
   owner.connectionStatus = "disconnected";
   owner.connectPromise = undefined;
   owner.callQueue = undefined;
+  connecting?.catch(() => null);
   owner.closePromise = Promise.allSettled([
     connection?.close(terminateTimeoutMs),
     disconnecting,
