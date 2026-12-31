@@ -32,7 +32,7 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 ## Verification
 
-- `test/unit-contracts.test.mjs` owns prompt metadata, argument shaping, truncation/summarization, vision server/adapter settings, and connection cancellation races. `test/native-http.test.mjs` owns `ModelRegistry` auth precedence, split-resource loading, loopback HTTP MCP, redaction/spills, and multi-session isolation. `test/native-vision.test.mjs` owns real offline vision-child credential/cwd/stderr isolation and cancel/timeout child retirement.
+- `test/unit-*.test.mjs` covers tool contracts, output handling, vision settings, and connection lifetimes. `test/native-*.test.mjs` runs Pi sessions, loopback HTTP servers, and offline vision children. `test/quality-*.test.mjs` exercises repository and release gates. Keep fixtures and helpers out of the test globs. See [Running tests](docs/development.md#running-tests) for parallel runs and sharding.
 - Baseline gates: `tools/check-size.sh --root . --record .fitchhub/standards-record.json`, `node tools/check-waivers.mjs --probe`, `node scripts/check-workflow-pins.mjs`, `node scripts/check-packed-consumer.mjs`, and `node scripts/check-lint-directives.mjs`.
 - Fast: `npm run format:check`, `npm run test:unit`, `npm run check:static` or `npm run check:runtime`.
 - Full: run `npm run format && npm run ci` (`ci` runs `check` = `check:static && check:runtime`, which `check:compat` aliases, plus `npm audit --omit=dev`).

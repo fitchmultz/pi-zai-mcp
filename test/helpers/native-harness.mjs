@@ -55,19 +55,17 @@ export async function createNativeFixture(cleanup, extraEnv = {}) {
   const agentDir = join(root, "agent");
   const childHome = join(root, "child-home");
   const logPath = join(root, "selected-private.log");
-  await mkdir(agentDir);
-  await mkdir(childHome);
-  await writeFile(logPath, "", { mode: 0o600 });
+  await Promise.all([mkdir(agentDir), mkdir(childHome), writeFile(logPath, "", { mode: 0o600 })]);
   isolateEnv(cleanup, {
     PI_CODING_AGENT_DIR: agentDir,
     PI_OFFLINE: "1",
     HOME: childHome,
     ZAI_MCP_LOG_PATH: logPath,
-    ANTHROPIC_AUTH_TOKEN: "synthetic-unrelated-secret",
-    OPENAI_API_KEY: "synthetic-other-secret",
-    NODE_OPTIONS: "--no-warnings",
-    Z_AI_VISION_MODEL_MAX_TOKENS: "42",
-    Z_AI_BASE_URL: "https://api.z.ai/api/coding/paas/v4",
+    ANTHROPIC_AUTH_TOKEN: undefined,
+    OPENAI_API_KEY: undefined,
+    NODE_OPTIONS: undefined,
+    Z_AI_VISION_MODEL_MAX_TOKENS: undefined,
+    Z_AI_BASE_URL: undefined,
     Z_AI_API_KEY: undefined,
     ZAI_API_KEY: undefined,
     ZAI_CODING_CN_API_KEY: undefined,

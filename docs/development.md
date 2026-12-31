@@ -20,6 +20,17 @@ For isolated install-path checks without mutating another project's `.pi/setting
 tmpdir="$(mktemp -d)" && cd "$tmpdir" && pi install -l /path/to/pi-zai-mcp
 ```
 
+## Running tests
+
+`npm test` runs the suite in parallel, with a separate Node process per file. CI runs `test:quality` and `test:unit` once and `test:runtime` against each Pi host.
+
+To split a run across workers, use the same file pattern on each worker and put `--test-shard` before the pattern:
+
+```bash
+node --test --test-shard=1/2 "test/*.test.mjs"
+node --test --test-shard=2/2 "test/*.test.mjs"
+```
+
 ## Host compatibility
 
 Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.

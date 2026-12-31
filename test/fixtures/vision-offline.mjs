@@ -4,10 +4,8 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { appendFileSync, readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { InitializeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { syncBuiltinESMExports } from "node:module";
+import { createInterface } from "node:readline";
 
 const preloadParams = new URL(import.meta.url).searchParams;
 const serverName = preloadParams.get("serverName") ?? process.env["SERVER_NAME"];
@@ -27,19 +25,28 @@ if (serverName?.startsWith("fixture-hold-initialize-") === true) {
   assert.ok(markerLogPath !== undefined);
   const marker = `OFFLINE_INITIALIZE_STARTED ${serverName}`;
   if (!readFileSync(markerLogPath, "utf8").includes(marker)) {
-    const server = new McpServer({ name: serverName, version: "1" });
-    server.server.setRequestHandler(InitializeRequestSchema, () => {
-      appendFileSync(markerLogPath, `${marker} pid=${process.pid}\n`);
-      return new Promise(() => {
-        /* Held until native client disposal, not a fabricated protocol reply. */
-      });
+    // Use native readline so cold initialize-timeout startups stay fast and deterministic across macOS, Linux, and Termux.
+    const input = createInterface({ input: process.stdin });
+    input.on("line", (line) => {
+      if (line.trim().length === 0) {
+        return;
+      }
+      /** @type {unknown} */
+      const message = JSON.parse(line);
+      if (
+        message !== null &&
+        typeof message === "object" &&
+        "method" in message &&
+        message.method === "initialize"
+      ) {
+        appendFileSync(markerLogPath, `${marker} pid=${process.pid}\n`);
+      }
     });
     setInterval(() => {
       /* Keep this real child alive after EOF until the SDK sends a termination signal. */
     }, 1000);
-    await server.connect(new StdioServerTransport());
     await new Promise(() => {
-      /* The next fresh child skips this marker and runs the actual vendor entrypoint. */
+      /* Held until native client disposal; the next fresh child skips this marker and runs the actual vendor entrypoint. */
     });
   }
 }
