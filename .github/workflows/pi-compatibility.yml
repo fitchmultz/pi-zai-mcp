@@ -143,7 +143,7 @@ jobs:
           node tools/check-waivers.mjs --probe
 
   compatibility:
-    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@63f87eb29a342d2751a7579a45035077687bc426
+    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@a89de505d7fa7fb1af1f5ed046cdda6ddd238180
     with:
       automation-ref: ${{ inputs.automation-ref }}
       official-version: ${{ inputs.official-version }}
