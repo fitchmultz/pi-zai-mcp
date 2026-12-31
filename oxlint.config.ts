@@ -236,8 +236,12 @@ export default defineConfig({
         "**/*.test-fixtures.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "**/*.test-support.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
       ],
+      rules: testRules,
+    },
+    {
+      // Only these files use synchronous node:test registration.
+      files: ["test/*.test.mjs"],
       rules: {
-        ...testRules,
         "typescript/no-floating-promises": [
           "error",
           {

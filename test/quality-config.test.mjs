@@ -60,6 +60,13 @@ nodeTest("directive policy accepts one documented Oxlint rule per standalone lin
   );
 });
 
+nodeTest("directive policy rejects disables of the compiler-comment rule", () => {
+  for (const rule of ["ban-ts-comment", "typescript/ban-ts-comment"]) {
+    const source = `// oxlint-disable-next-line ${rule} -- ${lintDescription}`;
+    assertViolation("src/probe.ts", source, /Compiler-comment checks cannot be disabled/, 1);
+  }
+});
+
 nodeTest("directive policy accepts described expectations in dedicated TypeScript tests", () => {
   for (const suffix of ["test-d", "spec-d"]) {
     for (const extension of ["ts", "tsx", "mts", "cts"]) {
@@ -129,8 +136,12 @@ nodeTest(
       ["src/probe.ts", "// @ts-nocheck_suffix"],
       ["src/probe.ts", `${code}// @ts-nocheck`, 2],
       ["src/probe.ts", "// @TS-NOCHECK"],
+      ["src/probe.ts", "//\t\uFEFF@ts-ignore"],
+      ["src/probe.ts", "/*\t\uFEFF@ts-ignore */"],
       ["src/probe.mjs", "/// @ts-nocheck"],
       ["src/probe.mjs", "/// @ts-ignore"],
+      ["src/probe.cjs", "///\t@TS-NOCHECK"],
+      ["src/probe.js", "/* comment\u2028\t*\uFEFF@ts-expect-error */", 2],
       ["src/probe.mjs", "/* comment\r ** @ts-ignore */", 2],
       ["src/probe.ts", `// ${typeDirective}`],
       ["test/probe.test.ts", `// ${typeDirective}`],

@@ -68,10 +68,12 @@ type ServerConfig = HttpServerConfig | StdioServerConfig;
 export type Connection = Readonly<{
   client: Client;
   transport: StreamableHTTPClientTransport | StdioClientTransport;
+  shouldDisconnect: (error: unknown, sessionId: string | undefined) => boolean;
   close: (terminateTimeoutMs?: number) => Promise<void>;
 }>;
 
 export type ManagedServer = ServerConfig & {
+  readonly callOrder: { next: bigint; latest: bigint };
   connection?: Connection | undefined;
   connectionStatus?: "connecting" | "connected" | "disconnected" | "failed";
   connectPromise?: Promise<Client> | undefined;
@@ -181,7 +183,7 @@ const SERVER_FACTORIES = {
       env: visionEnvironment(),
     };
   },
-} satisfies Record<ServerId, () => ManagedServer>;
+} satisfies Record<ServerId, () => ServerConfig>;
 
 export function httpServerUrl(id: HttpServerId, platform: ZaiPlatform): string {
   const paths = { search: "web_search_prime", reader: "web_reader", zread: "zread" };
@@ -190,5 +192,5 @@ export function httpServerUrl(id: HttpServerId, platform: ZaiPlatform): string {
 }
 
 export function createServer(id: ServerId): ManagedServer {
-  return SERVER_FACTORIES[id]();
+  return { ...SERVER_FACTORIES[id](), callOrder: { next: 0n, latest: 0n } };
 }

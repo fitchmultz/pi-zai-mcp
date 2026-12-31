@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { InMemoryCredentialStore, validateToolArguments } from "@earendil-works/pi-ai";
+import {
+  InMemoryCredentialStore,
+  InMemoryModelsStore,
+  validateToolArguments,
+} from "@earendil-works/pi-ai";
 import {
   createAgentSessionFromServices,
   createAgentSessionServices,
@@ -16,12 +20,17 @@ import { isRecord } from "../../src/tools.ts";
 import { isolateEnv } from "./env.mjs";
 
 export const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-let modelStoreCounter = 0;
 
-/** @typedef {import("node:test").TestContext} TestContext */
 /** @typedef {import("@earendil-works/pi-coding-agent").AgentSession} NativeSession */
 /** @typedef {Readonly<{root: string; agentDir: string; childHome: string; logPath: string}>} NativeFixture */
 /** @typedef {Readonly<{session: NativeSession; notifications: readonly string[]; errors: readonly unknown[]; close: () => Promise<void>}>} BoundSession */
+/** @typedef {Readonly<{
+ *   cwd: string;
+ *   agentDir: string;
+ *   useFileSettings?: boolean;
+ *   additionalExtensionPaths?: readonly string[];
+ *   resolveProjectTrust?: () => Promise<boolean>;
+ * }>} BoundSessionOptions */
 
 /**
  * Extracts the first text content block from a tool result.
@@ -36,18 +45,20 @@ export function textContent(result) {
 
 /**
  * Creates an isolated temporary directory + clean process.env for one native test.
- * @param {TestContext} t
+ * @param {AsyncDisposableStack} cleanup
  * @param {Readonly<Record<string, string | undefined>>} [extraEnv]
  * @returns {Promise<NativeFixture>}
  */
-export async function createNativeFixture(t, extraEnv = {}) {
+export async function createNativeFixture(cleanup, extraEnv = {}) {
   const root = await mkdtemp(join(tmpdir(), "zai-mcp-native-"));
+  cleanup.defer(() => rm(root, { recursive: true, force: true }));
   const agentDir = join(root, "agent");
   const childHome = join(root, "child-home");
   const logPath = join(root, "selected-private.log");
-  await Promise.all([mkdir(agentDir), mkdir(childHome), writeFile(logPath, "", { mode: 0o600 })]);
-  t.after(() => rm(root, { recursive: true, force: true }));
-  isolateEnv(t, {
+  await mkdir(agentDir);
+  await mkdir(childHome);
+  await writeFile(logPath, "", { mode: 0o600 });
+  isolateEnv(cleanup, {
     PI_CODING_AGENT_DIR: agentDir,
     PI_OFFLINE: "1",
     HOME: childHome,
@@ -75,17 +86,22 @@ export async function createNativeFixture(t, extraEnv = {}) {
 
 /**
  * Opens an isolated AgentSession bound to this package's extension resources.
- * @param {TestContext} t
- * @param {Readonly<{
- *   cwd: string;
- *   agentDir: string;
- *   useFileSettings?: boolean;
- *   additionalExtensionPaths?: readonly string[];
- *   resolveProjectTrust?: () => Promise<boolean>;
- * }>} options
+ * @param {AsyncDisposableStack} cleanup
+ * @param {BoundSessionOptions} options
  * @returns {Promise<BoundSession>}
  */
-export async function openBoundSession(t, options) {
+export async function openBoundSession(cleanup, options) {
+  const bind = await createSessionBinder(cleanup, options);
+  return bind();
+}
+
+/**
+ * Creates a binder for sessions that share one runtime and its loaded extensions.
+ * @param {AsyncDisposableStack} cleanup
+ * @param {BoundSessionOptions} options
+ * @returns {Promise<() => Promise<BoundSession>>}
+ */
+export async function createSessionBinder(cleanup, options) {
   initTheme("dark", false);
   const settingsManager =
     options.useFileSettings === true
@@ -94,9 +110,10 @@ export async function openBoundSession(t, options) {
   const modelRuntime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
     modelsPath: null,
-    modelsStorePath: join(options.agentDir, `models-store-${++modelStoreCounter}.json`),
+    modelsStore: new InMemoryModelsStore(),
     allowModelNetwork: false,
   });
+  cleanup.defer(() => modelRuntime.dispose());
   const services = await createAgentSessionServices({
     cwd: options.cwd,
     agentDir: options.agentDir,
@@ -118,61 +135,24 @@ export async function openBoundSession(t, options) {
       ? {}
       : { resourceLoaderReloadOptions: { resolveProjectTrust: options.resolveProjectTrust } }),
   });
-  const bind = createBinder(t, () =>
-    createAgentSessionFromServices({
-      services,
-      sessionManager: SessionManager.inMemory(options.cwd),
-      noTools: "builtin",
-    }),
-  );
-  return bind();
-}
-
-/**
- * Creates a session binder sharing a single loaded AgentSessionServices instance across multiple sessions.
- * @param {TestContext} t
- * @param {Readonly<{ cwd: string; agentDir: string }>} options
- * @returns {Promise<() => Promise<BoundSession>>}
- */
-export async function createSharedServicesBinder(t, options) {
-  initTheme("dark", false);
-  const modelRuntime = await ModelRuntime.create({
-    credentials: new InMemoryCredentialStore(),
-    modelsPath: null,
-    modelsStorePath: join(options.agentDir, `models-store-${++modelStoreCounter}.json`),
-    allowModelNetwork: false,
-  });
-  const services = await createAgentSessionServices({
-    cwd: options.cwd,
-    agentDir: options.agentDir,
-    modelRuntime,
-    settingsManager: SettingsManager.inMemory(),
-    resourceLoaderOptions: {
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true,
-      additionalExtensionPaths: [PACKAGE_ROOT],
-    },
-  });
-  return createBinder(t, () =>
-    createAgentSessionFromServices({
-      services,
-      sessionManager: SessionManager.inMemory(options.cwd),
-      noTools: "builtin",
-    }),
-  );
-}
-
-/**
- * @param {TestContext} t
- * @param {() => Promise<Readonly<{ session: NativeSession }>>} createSession
- * @returns {() => Promise<BoundSession>}
- */
-function createBinder(t, createSession) {
   return async () => {
-    const { session } = await createSession();
+    const { session } = await createAgentSessionFromServices({
+      services,
+      sessionManager: SessionManager.inMemory(options.cwd),
+      noTools: "builtin",
+    });
+    const lifetime = new AsyncDisposableStack();
+    lifetime.defer(() => session.dispose());
+    lifetime.defer(async () => {
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+    });
+    /** @type {Promise<void> | undefined} */
+    let closing;
+    const close = () => {
+      closing ??= lifetime.disposeAsync();
+      return closing;
+    };
+    cleanup.defer(close);
     /** @type {string[]} */
     const notifications = [];
     /** @type {unknown[]} */
@@ -189,16 +169,6 @@ function createBinder(t, createSession) {
         },
       },
     });
-    let closed = false;
-    const close = async () => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-      session.dispose();
-    };
-    t.after(close);
     return { session, notifications, errors, close };
   };
 }

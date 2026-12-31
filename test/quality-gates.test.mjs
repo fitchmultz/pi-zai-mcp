@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseDocument } from "yaml";
 import {
   parsePackJsonOutput,
   validatePackedFiles,
@@ -16,35 +20,63 @@ import {
 const commit = `${"0123456789abcdef".repeat(2)}deadbeef`;
 const digest = `sha256:${"0123456789abcdef".repeat(4)}`;
 const checkout = `actions/checkout@${commit}`;
-const sharedWorkflow = "fitchmultz/.github/.github/workflows/npm-version.yml";
+const sharedWorkflows = "fitchmultz/.github/.github/workflows/";
+const sharedWorkflow = `${sharedWorkflows}ci.yml`;
 const pinnedImage = `alpine@${digest}`;
 const workflowPath = ".github/workflows/ci.yml";
 const versionWorkflowPath = ".github/workflows/npm-version.yml";
 
-nodeTest(
-  "workflow action references require immutable pins except for local and approved main refs",
-  () => {
-    for (const ref of [
-      checkout,
-      "./.github/actions/setup",
-      "./.github/workflows/build.yml",
-      `docker://${pinnedImage}`,
-      `${sharedWorkflow}@main`,
-      `${sharedWorkflow}@${commit}`,
-    ]) {
-      assert.equal(validateUsesRef(ref), undefined, ref);
-    }
+nodeTest("workflow action references require immutable pins except for local paths", () => {
+  for (const ref of [
+    checkout,
+    "./.github/actions/setup",
+    "./.github/workflows/build.yml",
+    `docker://${pinnedImage}`,
+    `${sharedWorkflow}@${commit}`,
+  ]) {
+    assert.equal(validateUsesRef(ref), undefined, ref);
+  }
 
-    for (const [ref, diagnostic] of /** @type {const} */ ([
-      ["actions/checkout@v7", /Third-party action.*40-char lowercase hex commit SHA/],
-      [`actions/checkout@${commit.slice(0, 7)}`, /Third-party action.*40-char lowercase hex/],
-      [`actions/checkout@${commit.toUpperCase()}`, /Third-party action.*40-char lowercase hex/],
-      ["other/.github/.github/workflows/build.yml@main", /Third-party action/],
-      [`${sharedWorkflow}@release`, /First-party reusable workflow.*must use @main/],
-      [`${sharedWorkflow}@v1`, /First-party reusable workflow.*must use @main/],
-      ["docker://alpine:latest", /Docker action.*immutable.*digest/],
+  for (const [ref, diagnostic] of /** @type {const} */ ([
+    ["actions/checkout@v7", /Third-party action.*40-char lowercase hex commit SHA/],
+    [`actions/checkout@${commit.slice(0, 7)}`, /Third-party action.*40-char lowercase hex/],
+    [`actions/checkout@${commit.toUpperCase()}`, /Third-party action.*40-char lowercase hex/],
+    ["other/.github/.github/workflows/build.yml@main", /Third-party action/],
+    [`${sharedWorkflow}@release`, /First-party reusable workflow.*full 40-char/],
+    [`${sharedWorkflow}@main`, /First-party reusable workflow.*full 40-char/],
+    ["docker://alpine:latest", /Docker action.*immutable.*digest/],
+  ])) {
+    assert.match(validateUsesRef(ref) ?? "", diagnostic, ref);
+  }
+});
+
+nodeTest(
+  "floating first-party reusable calls require explicit read-only access and no secrets",
+  () => {
+    for (const [workflow, job, shouldPass] of /** @type {const} */ ([
+      ["permissions: read-all\n", "", true],
+      ["permissions: {}\n", "", true],
+      ["permissions: { contents: read, actions: none }\n", "    secrets: {}\n", true],
+      ["permissions: write-all\n", "    permissions: { contents: read }\n", true],
+      ["", "", false],
+      ["permissions: write-all\n", "", false],
+      ["permissions: { contents: write }\n", "", false],
+      ["permissions: {}\n", "    permissions: { id-token: write }\n", false],
+      ["permissions: read-all\n", "    secrets: inherit\n", false],
+      ["permissions: {}\n", "    secrets: { KEY: '${{ secrets.KEY }}' }\n", false],
     ])) {
-      assert.match(validateUsesRef(ref) ?? "", diagnostic, ref);
+      const source = `${workflow}jobs:\n  check:\n    uses: ${sharedWorkflow}@main\n${job}`;
+      const findings = checkWorkflowSource(workflowPath, source);
+      if (shouldPass) {
+        assert.deepEqual(findings, [], source);
+      } else {
+        assert.equal(findings.length, 1, source);
+        assert.match(
+          findings.join(),
+          /jobs\.check\.uses: .*explicit read-only.*no secrets/,
+          source,
+        );
+      }
     }
   },
 );
@@ -175,6 +207,57 @@ nodeTest("npm-version workflows require a top-level max queue without cancellati
   assert.equal(invalid.length, 2);
   assert.match(invalid.join("\n"), /concurrency\.queue.*found min/);
   assert.match(invalid.join("\n"), /concurrency\.cancel-in-progress.*found true/);
+});
+
+nodeTest("npm release and PR checks share one pinned automation revision", () => {
+  const version = parseDocument(
+    readFileSync(new URL("../.github/workflows/npm-version.yml", import.meta.url), "utf8"),
+  );
+  const release = parseDocument(
+    readFileSync(new URL("../.github/workflows/npm-release.yml", import.meta.url), "utf8"),
+  );
+  const compatibility = parseDocument(
+    readFileSync(new URL("../.github/workflows/pi-compatibility.yml", import.meta.url), "utf8"),
+  );
+  const audit = parseDocument(
+    readFileSync(
+      new URL("../.github/workflows/release-consumer-audit.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  /** @type {Set<string>} */
+  const revisions = new Set();
+  for (const [workflow, job] of /** @type {const} */ ([
+    [version, "reconcile"],
+    [release, "plan"],
+    [release, "coverage"],
+    [release, "prepare"],
+    [release, "publish"],
+    [compatibility, "compatibility"],
+  ])) {
+    const uses = workflow.getIn(["jobs", job, "uses"]);
+    assert.ok(typeof uses === "string" && uses.startsWith(sharedWorkflows), job);
+    const ref = uses.slice(uses.lastIndexOf("@") + 1);
+    assert.match(ref, /^[0-9a-f]{40}$/u, job);
+    revisions.add(ref);
+  }
+  assert.equal(revisions.size, 1);
+
+  const planRef = "${{ needs.plan.outputs.automation-ref }}";
+  for (const job of ["checks", "coverage", "prepare", "candidate", "publish"]) {
+    assert.equal(release.getIn(["jobs", job, "with", "automation-ref"]), planRef, job);
+  }
+  assert.equal(release.getIn(["jobs", "qualification", "steps", 0, "with", "ref"]), planRef);
+  assert.equal(
+    audit.getIn(["jobs", "audit", "steps", 0, "with", "ref"]),
+    "${{ inputs.automation-ref }}",
+  );
+  assert.equal(release.getIn(["jobs", "plan", "with", "automation-ref"]), undefined);
+  assert.equal(version.getIn(["jobs", "reconcile", "with", "automation-ref"]), undefined);
+  assert.equal(
+    compatibility.getIn(["jobs", "compatibility", "with", "automation-ref"]),
+    "${{ inputs.automation-ref }}",
+  );
 });
 
 const rootFiles = ["package.json", "README.md", "LICENSE", "CHANGELOG.md"];
@@ -354,5 +437,111 @@ nodeTest("npm pack metadata rejects malformed output and file entries", () => {
     [[{ ...pack, files: [{ path: 123 }] }], /missing a string path/],
   ])) {
     assert.throws(() => parsePackJsonOutput(output), diagnostic);
+  }
+});
+
+const sizeChecker = fileURLToPath(new URL("../tools/check-size.sh", import.meta.url));
+const waiverChecker = fileURLToPath(new URL("../tools/check-waivers.mjs", import.meta.url));
+
+/** @param {string} command @param {string[]} args @param {string} root */
+function runGate(command, args, root) {
+  const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(result.stdout, "");
+  return result;
+}
+
+nodeTest("size gate accepts mixed-case Git attribute values only when truthy", () => {
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "zai-size-gate-"));
+  const root = fixture.path;
+  execFileSync("git", ["init", "--quiet", "--template="], { cwd: root });
+  const attributes = [
+    "generated.ts linguist-generated=tRuE",
+    "vendored.ts linguist-vendored=yEs",
+    "table.ts size-exempt=tAbLe",
+    "owned.ts size-exempt=fAlSe",
+  ];
+  writeFileSync(join(root, ".gitattributes"), `${attributes.join("\n")}\n`);
+  const oversized = `${"x\n".repeat(1_000)}${"x".repeat(47_153)}`;
+  for (const file of ["generated.ts", "vendored.ts", "table.ts", "owned.ts"]) {
+    writeFileSync(join(root, file), oversized);
+  }
+
+  const result = runGate("sh", [sizeChecker], root);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, "owned.ts: 49153 bytes (limit 49152), 1001 lines (limit 1000)\n");
+});
+
+/** @param {string} root @param {object} waiver */
+function runWaiverGate(root, waiver) {
+  const record = {
+    standards: [
+      {
+        slug: "agent-baseline",
+        version: "v1.9",
+        url: "https://fitchhub.com/standards/agent-baseline/v1.9.md",
+      },
+    ],
+    waivers: [waiver],
+  };
+  const file = join(root, "standards-record.json");
+  writeFileSync(file, JSON.stringify(record));
+  return runGate(process.execPath, [waiverChecker, "--file", file, "--today", "2026-12-31"], root);
+}
+
+nodeTest("the standards record requires literal HTTPS URLs before URL normalization", () => {
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "zai-record-"));
+  const file = join(fixture.path, "record.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      $schema: "https:example.com/schema",
+      standards: [{ slug: "agent-baseline", version: "v1.9", url: "https:example.com" }],
+      waivers: [],
+    }),
+  );
+  const rejected = runGate(process.execPath, [waiverChecker, "--file", file], fixture.path);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /record\.\$schema: must be a valid https:/);
+  assert.match(rejected.stderr, /standards\[0\]\.url: must be a valid https:/);
+});
+
+nodeTest("waiver gate validates delegated decisions and exact tracked workflow scopes", () => {
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "zai-waiver-gate-"));
+  const root = fixture.path;
+  execFileSync("git", ["init", "--quiet", "--template="], { cwd: root });
+  const scope = ".github/workflows/build.yml";
+  const untrackedScope = ".github/workflows/other.yaml";
+  mkdirSync(join(root, ".github/workflows"), { recursive: true });
+  writeFileSync(join(root, scope), "jobs: {}\n");
+  writeFileSync(join(root, untrackedScope), "jobs: {}\n");
+  execFileSync("git", ["add", "--", scope], { cwd: root });
+
+  const waiver = {
+    id: "workflow-pin",
+    rule: "agent-baseline/workflow-pin",
+    scope,
+    approvedBy: "Fixture repository owner",
+    decisionRef: "FIXTURE-1",
+    decidedBy: "Fixture delegate",
+    approvedAt: "2026-12-30",
+    expiresOn: "2027-01-01",
+    reason: "Test an approved workflow-pin waiver record.",
+    compensatingCheck: "Fixture checks the waiver schema.",
+  };
+  const accepted = runWaiverGate(root, waiver);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stderr, "");
+
+  for (const [override, diagnostic] of /** @type {const} */ ([
+    [{ decisionRef: undefined }, /decisionRef: required when decidedBy is present/],
+    [{ program: " " }, /program: must be a non-empty string/],
+    [{ scope: ".github/workflows" }, /requires an exact \.github\/workflows/],
+    [{ scope: untrackedScope }, /other\.yaml" is not a Git-tracked workflow file/],
+  ])) {
+    const rejected = runWaiverGate(root, { ...waiver, ...override });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, diagnostic);
   }
 });

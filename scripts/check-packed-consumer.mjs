@@ -1,23 +1,22 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readFileSync,
-  rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
+import { sourceExtension } from "./maintained-files.mjs";
 
 const REQUIRED_ROOT_FILES = ["package.json", "README.md", "LICENSE", "CHANGELOG.md"];
 const ALLOWED_ROOT_FILES = new Set(REQUIRED_ROOT_FILES);
 const ALLOWED_DIR_PREFIXES = ["extensions/", "src/"];
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/iu;
-const SHIPPED_SOURCE_RE = /\.(?:[cm]?[jt]sx?)$/iu;
 
 /**
  * @param {unknown} value
@@ -378,11 +377,13 @@ function readAllowedShippedPackages(unpackedRoot) {
  * @param {readonly string[]} args
  * @param {string} cwd
  * @param {boolean} [useShell=false]
+ * @param {NodeJS.ProcessEnv} [env]
  * @returns {string}
  */
-function runChecked(command, args, cwd, useShell = false) {
+function runChecked(command, args, cwd, useShell = false, env = process.env) {
   const result = spawnSync(command, args, {
     cwd,
+    env,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
     shell: useShell,
@@ -443,7 +444,7 @@ function verifyUnpackedImports(unpackedRoot, packedFiles) {
   const errors = [];
   for (const rawFile of packedFiles) {
     const normalized = normalizePackPath(rawFile);
-    if (!SHIPPED_SOURCE_RE.test(normalized)) {
+    if (!sourceExtension.test(normalized)) {
       continue;
     }
     const fullPath = path.join(unpackedRoot, normalized);
@@ -457,48 +458,104 @@ function verifyUnpackedImports(unpackedRoot, packedFiles) {
 
 /**
  * @param {string} repoRoot
+ * @returns {string[]}
+ */
+function readConsumerInstallSpecs(repoRoot) {
+  const manifest = readManifestObject(path.join(repoRoot, "package.json"));
+  const peerDeps = manifest["peerDependencies"];
+  const devDeps = manifest["devDependencies"];
+  if (!isRecord(peerDeps)) {
+    throw new Error("package.json#peerDependencies must be an object.");
+  }
+  if (!isRecord(devDeps)) {
+    throw new Error("package.json#devDependencies must be an object.");
+  }
+  const requiredPackages = new Set([...Object.keys(peerDeps), "@types/node"]);
+  /** @type {string[]} */
+  const specs = [];
+  for (const pkg of requiredPackages) {
+    const rawVersion = devDeps[pkg];
+    if (typeof rawVersion !== "string" || rawVersion.trim().length === 0) {
+      throw new Error(
+        `package.json#devDependencies must declare a version for consumer package "${pkg}".`,
+      );
+    }
+    specs.push(`${pkg}@${rawVersion.trim()}`);
+  }
+  return specs;
+}
+
+/**
+ * @param {string} repoRoot
+ * @returns {Readonly<Record<string, unknown>>}
+ */
+function readRootCompilerOptions(repoRoot) {
+  const tsconfigPath = path.join(repoRoot, "tsconfig.json");
+  const parsed = readManifestObject(tsconfigPath);
+  const compilerOptions = parsed["compilerOptions"];
+  if (!isRecord(compilerOptions)) {
+    throw new Error(`${tsconfigPath} must define a compilerOptions object.`);
+  }
+  return compilerOptions;
+}
+
+/**
+ * @param {string} consumerDir
+ * @param {string} tarballPath
+ * @param {readonly string[]} installSpecs
+ */
+function installPackedConsumer(consumerDir, tarballPath, installSpecs) {
+  const consumerManifest = {
+    name: "pi-zai-mcp-packed-consumer",
+    private: true,
+    type: "module",
+  };
+  writeFileSync(
+    path.join(consumerDir, "package.json"),
+    `${JSON.stringify(consumerManifest, null, 2)}\n`,
+    "utf8",
+  );
+  runNpmChecked(
+    [
+      "install",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--prefer-offline",
+      tarballPath,
+      ...installSpecs,
+    ],
+    consumerDir,
+  );
+}
+
+/**
+ * @param {string} repoRoot
  * @param {string} consumerDir
  * @param {string} unpackedRoot
+ * @param {readonly string[]} packedFiles
  */
-function verifyConsumerTypecheck(repoRoot, consumerDir, unpackedRoot) {
+function verifyConsumerTypecheck(repoRoot, consumerDir, unpackedRoot, packedFiles) {
   const tscScript = path.join(repoRoot, "node_modules", "typescript", "bin", "tsc");
   if (!existsSync(tscScript)) {
     throw new Error(`TypeScript compiler not found at ${tscScript}; install dependencies first.`);
   }
-  const tsconfigPath = path.join(consumerDir, "tsconfig.json");
   const relativePackage = path.relative(consumerDir, unpackedRoot).replaceAll("\\", "/");
+  const sourceFiles = packedFiles
+    .map(normalizePackPath)
+    .filter((packedPath) => sourceExtension.test(packedPath))
+    .map((packedPath) => `${relativePackage}/${packedPath}`);
+  if (sourceFiles.length === 0) {
+    throw new Error("Packed tarball contains zero shipped JavaScript or TypeScript source files.");
+  }
+  const rootCompilerOptions = readRootCompilerOptions(repoRoot);
+  const tsconfigPath = path.join(consumerDir, "tsconfig.json");
   const tsconfig = {
     compilerOptions: {
-      target: "ES2023",
-      lib: ["ES2025", "ESNext.Disposable"],
-      module: "NodeNext",
-      moduleResolution: "NodeNext",
-      strict: true,
-      noUnusedLocals: true,
-      noUnusedParameters: true,
-      noImplicitReturns: true,
-      noFallthroughCasesInSwitch: true,
-      noImplicitOverride: true,
-      noUncheckedIndexedAccess: true,
-      exactOptionalPropertyTypes: true,
-      noPropertyAccessFromIndexSignature: true,
-      allowJs: true,
-      checkJs: true,
-      esModuleInterop: true,
-      // Approved waiver skip-lib-check-third-party-dom-globals covers third-party .d.ts errors under @types/node@26.6.12.
-      skipLibCheck: true,
-      forceConsistentCasingInFileNames: true,
+      ...rootCompilerOptions,
       noEmit: true,
-      allowImportingTsExtensions: true,
-      erasableSyntaxOnly: true,
-      verbatimModuleSyntax: true,
-      types: ["node"],
     },
-    include: [
-      `${relativePackage}/extensions/**/*.ts`,
-      `${relativePackage}/src/**/*.ts`,
-      `${relativePackage}/src/**/*.mjs`,
-    ],
+    files: sourceFiles,
   };
   writeFileSync(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`, "utf8");
   runChecked(process.execPath, [tscScript, "--noEmit", "-p", tsconfigPath], consumerDir);
@@ -509,59 +566,42 @@ function verifyConsumerTypecheck(repoRoot, consumerDir, unpackedRoot) {
  */
 export function verifyPackedConsumer(repoRoot) {
   const extensions = readDeclaredExtensions(repoRoot);
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pi-zai-mcp-pack-check-"));
-  const packDir = path.join(tempRoot, "pack");
-  const consumerDir = path.join(tempRoot, "consumer");
-  const extractDir = path.join(consumerDir, "extract");
-  const nodeModulesLink = path.join(consumerDir, "node_modules");
-  let primaryError;
+  const installSpecs = readConsumerInstallSpecs(repoRoot);
+  using temp = mkdtempDisposableSync(path.join(os.tmpdir(), "pi-zai-mcp-pack-check-"));
+  const packDir = path.join(temp.path, "pack");
+  const consumerDir = path.join(temp.path, "consumer");
+  mkdirSync(packDir, { recursive: true });
+  mkdirSync(consumerDir, { recursive: true });
 
-  try {
-    mkdirSync(packDir, { recursive: true });
-    mkdirSync(extractDir, { recursive: true });
-
-    const packStdout = runNpmChecked(
-      ["pack", "--ignore-scripts", "--json", "--pack-destination", packDir],
-      repoRoot,
-    );
-    /** @type {unknown} */
-    const parsedPack = JSON.parse(packStdout);
-    const { filename, files } = parsePackJsonOutput(parsedPack);
-    const packErrors = validatePackedFiles(files, extensions);
-    if (packErrors.length > 0) {
-      throw new Error(packErrors.join("\n"));
-    }
-
-    const tarballPath = path.join(packDir, filename);
-    if (!existsSync(tarballPath)) {
-      throw new Error(`Expected packed tarball at ${tarballPath}.`);
-    }
-    runChecked("tar", ["-xzf", tarballPath, "-C", extractDir], tempRoot);
-
-    const unpackedRoot = path.join(extractDir, "package");
-    verifyUnpackedEntrypoints(repoRoot, unpackedRoot, extensions);
-    verifyUnpackedImports(unpackedRoot, files);
-
-    const repoNodeModules = path.join(repoRoot, "node_modules");
-    if (!existsSync(repoNodeModules)) {
-      throw new Error(`Expected installed dependencies at ${repoNodeModules}.`);
-    }
-    symlinkSync(repoNodeModules, nodeModulesLink, "junction");
-    verifyConsumerTypecheck(repoRoot, consumerDir, unpackedRoot);
-  } catch (error) {
-    primaryError = error;
-    throw error;
-  } finally {
-    try {
-      rmSync(nodeModulesLink, { force: true });
-      rmSync(tempRoot, { recursive: true, force: true });
-    } catch (cleanupError) {
-      if (primaryError === undefined) {
-        const detail = cleanupError instanceof Error ? cleanupError.message : "Unknown error";
-        process.stderr.write(`Cleanup warning for ${tempRoot}: ${detail}\n`);
-      }
-    }
+  const packStdout = runNpmChecked(
+    ["pack", "--ignore-scripts", "--json", "--pack-destination", packDir],
+    repoRoot,
+  );
+  /** @type {unknown} */
+  const parsedPack = JSON.parse(packStdout);
+  const { filename, files } = parsePackJsonOutput(parsedPack);
+  const packErrors = validatePackedFiles(files, extensions);
+  if (packErrors.length > 0) {
+    throw new Error(packErrors.join("\n"));
   }
+
+  const tarballPath = path.join(packDir, filename);
+  if (!existsSync(tarballPath)) {
+    throw new Error(`Expected packed tarball at ${tarballPath}.`);
+  }
+  installPackedConsumer(consumerDir, tarballPath, installSpecs);
+  const unpackedRoot = path.join(consumerDir, "node_modules", "pi-zai-mcp");
+  verifyUnpackedEntrypoints(repoRoot, unpackedRoot, extensions);
+  verifyUnpackedImports(unpackedRoot, files);
+  verifyConsumerTypecheck(repoRoot, consumerDir, unpackedRoot, files);
+  const probe = path.join(consumerDir, "load-packed-extension.mjs");
+  copyFileSync(new URL("./load-packed-extension.mjs", import.meta.url), probe);
+  runChecked(process.execPath, [probe], consumerDir, false, {
+    PATH: process.env["PATH"],
+    HOME: consumerDir,
+    PI_CODING_AGENT_DIR: path.join(consumerDir, "agent"),
+    PI_OFFLINE: "1",
+  });
 }
 
 /**
@@ -573,8 +613,8 @@ function main(argv) {
     process.stderr.write(
       "Usage: check-packed-consumer.mjs\n\n" +
         "Pack pi-zai-mcp into a disposable directory, validate strict tarball allowlist,\n" +
-        "extract to a clean consumer directory, verify entrypoint bytes and shipped imports,\n" +
-        "and typecheck the unpacked package against installed host peer types.\n",
+        "install the tarball and declared host peer versions into a clean consumer directory,\n" +
+        "verify entrypoint bytes and shipped imports, and typecheck all packed source files.\n",
     );
     return 0;
   }

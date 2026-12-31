@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
+import { listMaintainedFiles } from "./maintained-files.mjs";
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/u;
 const SHA256_DIGEST_RE = /@sha256:[0-9a-f]{64}$/u;
 const ACTION_TARGET_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s@]+)?$/u;
-const FIRST_PARTY_WORKFLOW_PREFIX = "fitchmultz/.github/.github/workflows/";
+const FIRST_PARTY_WORKFLOW_RE = /^fitchmultz\/\.github\/\.github\/workflows\/[^/\s@]+\.ya?ml$/u;
 
 /**
  * @param {unknown} value
@@ -36,9 +36,10 @@ function formatScalarValue(value) {
 
 /**
  * @param {string} ref
+ * @param {{ permissions: unknown, secrets: unknown }} [reuse]
  * @returns {string | undefined}
  */
-export function validateUsesRef(ref) {
+export function validateUsesRef(ref, reuse) {
   const trimmed = ref.trim();
   if (trimmed.length === 0) {
     return "Empty uses: reference.";
@@ -67,11 +68,15 @@ export function validateUsesRef(ref) {
   if (FULL_SHA_RE.test(pin)) {
     return undefined;
   }
-  if (target.startsWith(FIRST_PARTY_WORKFLOW_PREFIX)) {
-    if (pin === "main") {
+  if (FIRST_PARTY_WORKFLOW_RE.test(target)) {
+    if (
+      pin === "main" &&
+      reuse !== undefined &&
+      allowsFloatingWorkflow(reuse.permissions, reuse.secrets)
+    ) {
       return undefined;
     }
-    return `First-party reusable workflow "${trimmed}" must use @main (approved waiver) or a 40-char commit SHA.`;
+    return `First-party reusable workflow "${trimmed}" must use a full 40-char lowercase hex commit SHA unless the call uses @main with explicit read-only or empty permissions and no secrets.`;
   }
   return `Third-party action "${trimmed}" must be pinned to a full 40-char lowercase hex commit SHA.`;
 }
@@ -196,11 +201,26 @@ function checkJobSteps(filePath, jobId, steps, findings) {
 }
 
 /**
+ * @param {unknown} permissions
+ * @param {unknown} secrets
+ * @returns {boolean}
+ */
+function allowsFloatingWorkflow(permissions, secrets) {
+  return (
+    (secrets === undefined || (isRecord(secrets) && Object.keys(secrets).length === 0)) &&
+    (permissions === "read-all" ||
+      (isRecord(permissions) &&
+        Object.values(permissions).every((access) => access === "read" || access === "none")))
+  );
+}
+
+/**
  * @param {string} filePath
  * @param {unknown} rawJobs
+ * @param {unknown} workflowPermissions
  * @param {string[]} findings
  */
-function checkJobs(filePath, rawJobs, findings) {
+function checkJobs(filePath, rawJobs, workflowPermissions, findings) {
   if (rawJobs === undefined) {
     return;
   }
@@ -218,7 +238,10 @@ function checkJobs(filePath, rawJobs, findings) {
       if (typeof jobUses !== "string") {
         findings.push(`${filePath}: jobs.${jobId}.uses must be a string.`);
       } else {
-        const error = validateUsesRef(jobUses);
+        const error = validateUsesRef(jobUses, {
+          permissions: Object.hasOwn(job, "permissions") ? job["permissions"] : workflowPermissions,
+          secrets: job["secrets"],
+        });
         if (error !== undefined) {
           findings.push(`${filePath}: jobs.${jobId}.uses: ${error}`);
         }
@@ -271,51 +294,11 @@ export function checkWorkflowSource(filePath, source) {
 
   /** @type {string[]} */
   const findings = [];
-  checkJobs(filePath, doc["jobs"], findings);
+  checkJobs(filePath, doc["jobs"], doc["permissions"], findings);
   if (isNpmVersionWorkflow(filePath)) {
     checkNpmVersionConcurrency(filePath, doc["concurrency"], findings);
   }
   return findings;
-}
-
-/**
- * @param {string} filePath
- * @returns {boolean}
- */
-function isRegularFile(filePath) {
-  try {
-    return lstatSync(filePath).isFile();
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/**
- * @param {string} repoRoot
- * @returns {string[]}
- */
-export function listDefaultWorkflowFiles(repoRoot) {
-  const result = spawnSync("git", ["ls-files", "-z", ".github/workflows"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-  if (result.error !== undefined) {
-    throw new Error(`Failed to run git ls-files: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    const detail = result.stderr.trim();
-    throw new Error(`git ls-files failed${detail.length > 0 ? `: ${detail}` : "."}`);
-  }
-  return result.stdout
-    .split("\0")
-    .filter(
-      (entry) =>
-        /^\.github\/workflows\/.+\.ya?ml$/u.test(entry) &&
-        isRegularFile(path.resolve(repoRoot, entry)),
-    );
 }
 
 /**
@@ -338,7 +321,12 @@ function main(argv) {
   }
 
   const repoRoot = process.cwd();
-  const files = argv.length > 0 ? [...argv] : listDefaultWorkflowFiles(repoRoot);
+  const files =
+    argv.length > 0
+      ? argv
+      : listMaintainedFiles(repoRoot).filter((file) =>
+          /^\.github\/workflows\/.+\.ya?ml$/u.test(file),
+        );
   if (files.length === 0) {
     process.stderr.write("No workflow files found to verify.\n");
     return 1;

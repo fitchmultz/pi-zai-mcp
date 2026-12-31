@@ -5,6 +5,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      automation-ref:
+        description: Exact shared automation revision resolved by the release plan
+        type: string
+        default: ""
       official-version:
         description: Official stable version resolved for this run; blank resolves latest
         type: string
@@ -139,8 +143,9 @@ jobs:
           node tools/check-waivers.mjs --probe
 
   compatibility:
-    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
+    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@63f87eb29a342d2751a7579a45035077687bc426
     with:
+      automation-ref: ${{ inputs.automation-ref }}
       official-version: ${{ inputs.official-version }}
       fork-ref: ${{ inputs.fork-ref }}
       fork-artifact: ${{ inputs.fork-artifact }}

@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- Cancelling a call as a large result or error finishes writing now removes the undelivered file. Files from earlier completed calls stay available.
+- If a Z.AI session fails to close, Pi reports which cleanup step failed without exposing credentials or replacing the original tool error.
+
 ## 0.2.41 - 2026-12-28
 
 <!-- npm-release:unreleased:start -->

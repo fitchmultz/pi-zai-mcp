@@ -25,6 +25,7 @@ import zaiMcpVision from "../extensions/zai-mcp-vision.ts";
 import zaiMcpZread from "../extensions/zai-mcp-zread.ts";
 import { closeServer, connectWith, runExclusive } from "../src/connections.ts";
 import { summarizeMcpResult, truncateForTool } from "../src/output.ts";
+import { getActiveServers } from "../src/runtime-state.ts";
 import { createServer, httpServerUrl, visionCompletionsUrl } from "../src/servers.ts";
 import {
   isRecord,
@@ -35,6 +36,12 @@ import {
   zreadArgs,
 } from "../src/tools.ts";
 import { isolateEnv } from "./helpers/env.mjs";
+import {
+  createNativeFixture,
+  invokeTool,
+  openBoundSession,
+  PACKAGE_ROOT,
+} from "./helpers/native-harness.mjs";
 
 /** @typedef {import("@earendil-works/pi-coding-agent").ToolDefinition<import("typebox").TSchema, import("../src/register-tool.ts").CuratedDetails, unknown>} NativeTool */
 /** @typedef {Readonly<Pick<NativeTool, "name" | "promptSnippet">> & {readonly promptGuidelines?: readonly string[]}} RegisteredTool */
@@ -533,6 +540,87 @@ nodeTest("spill cleanup reports secondary failures without replacing cancellatio
 });
 
 nodeTest(
+  "cancellation at spill handoff removes completed result and error files",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: "fixture-key" });
+    const { session } = await openBoundSession(cleanup, {
+      cwd: fixture.root,
+      agentDir: fixture.agentDir,
+      additionalExtensionPaths: [PACKAGE_ROOT],
+    });
+    const owner = getActiveServers(session.sessionManager).find((server) => server.id === "search");
+    assert.ok(owner !== undefined);
+    const client = new Client({ name: "spill-fixture", version: "1" });
+    owner.connection = {
+      client,
+      transport: new StreamableHTTPClientTransport(new URL("https://fixture.invalid/mcp")),
+      shouldDisconnect: () => false,
+      close: () => client.close(),
+    };
+    const openFile = fs.open;
+    /** @type {{abort: () => void; turns: number} | undefined} */
+    let cancelSpill;
+    const openMock = t.mock.method(
+      fs,
+      "open",
+      async (/** @type {Parameters<typeof fs.open>} */ ...args) => {
+        const cancel = cancelSpill;
+        assert.ok(cancel !== undefined);
+        const handle = await openFile(...args);
+        const close = handle.close.bind(handle);
+        t.mock.method(handle, "close", async () => {
+          await close();
+          // Let saveOutput finish before aborting the index.ts continuation.
+          let { turns } = cancel;
+          queueMicrotask(function abortAtHandoff() {
+            turns -= 1;
+            if (turns === 0) {
+              cancel.abort();
+            } else {
+              queueMicrotask(abortAtHandoff);
+            }
+          });
+        });
+        return handle;
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      for (const isError of [false, true]) {
+        await t.test(isError ? "error" : "result", async (subtest) => {
+          const temp = await mkdtemp(join(fixture.root, "spills-"));
+          isolateEnv(subtest, { TMPDIR: temp, TMP: temp, TEMP: temp });
+          subtest.mock.method(client, "callTool", () =>
+            Promise.resolve({
+              isError,
+              content: [{ type: "text", text: "x".repeat(DEFAULT_MAX_BYTES + 1) }],
+            }),
+          );
+          const controller = new AbortController();
+          const reason = new Error("cancel after writing spill");
+          cancelSpill = { abort: () => controller.abort(reason), turns: isError ? 5 : 4 };
+          await assert.rejects(
+            invokeTool(session, "z_ai_search", { query: "spill" }, controller.signal),
+            (error) => {
+              assert.ok(error instanceof Error);
+              assert.equal(error.message, "Tool call was cancelled while running Z.AI MCP.");
+              assert.equal(error.cause, reason);
+              return true;
+            },
+          );
+          assert.deepEqual(await readdir(temp), []);
+        });
+      }
+    } finally {
+      openMock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  },
+);
+
+nodeTest(
   "vision server config and isolated fetch adapter resolve routes, model settings, and reasoning effort",
   (t) => {
     isolateEnv(t, {
@@ -697,7 +785,14 @@ nodeTest("only cancellation in the FIFO queue reports waiting for another call",
 nodeTest(
   "teardown deletes the HTTP session when initialize stalls after response headers",
   async (t) => {
-    for (const mode of ["cancel", "shutdown"]) {
+    const warning = t.mock.method(process.stderr, "write", () => true);
+    const privateStatus = "synthetic-bearer-in-cleanup-status";
+    for (const mode of [
+      "cancel",
+      "shutdown",
+      "cancel-with-delete-failure",
+      "shutdown-with-delete-failure",
+    ]) {
       const owner = createServer("search");
       const client = new Client({ name: "fixture", version: "1" });
       const url = new URL("https://fixture.invalid/mcp");
@@ -713,6 +808,9 @@ nodeTest(
           await delay(0);
           init.signal?.throwIfAborted();
           deletions.push(new Headers(init.headers).get("mcp-session-id"));
+          if (mode.endsWith("failure")) {
+            return new Response(null, { status: 500, statusText: privateStatus });
+          }
           return new Response(null, { status: 204 });
         }
         assert.equal(init?.method, "POST");
@@ -749,16 +847,23 @@ nodeTest(
       const rejected = assert.rejects(connecting, /cancelled while connecting/i);
       await stalled.promise;
       assert.equal(transport.sessionId, "partial-session");
-      if (mode === "cancel") {
+      if (mode.startsWith("cancel")) {
         controller.abort();
       } else {
-        await closeServer(owner);
+        await Promise.all([closeServer(owner), closeServer(owner)]);
       }
       await rejected;
       assert.deepEqual(deletions, ["partial-session"], mode);
       assert.equal(originalClose.mock.callCount(), 1, mode);
       assert.equal(resumedClose.mock.callCount(), 1, mode);
     }
+    assert.deepEqual(
+      warning.mock.calls.map((call) => call.arguments[0]),
+      [
+        "Z.AI MCP search cleanup failed: terminate HTTP session.\n",
+        "Z.AI MCP search cleanup failed: terminate HTTP session.\n",
+      ],
+    );
   },
 );
 
@@ -782,8 +887,7 @@ nodeTest(
           /* Held until cancellation closes the transport. */
         });
       };
-      /** @type {import("../src/servers.ts").ManagedServer} */
-      const server = { id: "search", label: "cancelled connection", kind: "http" };
+      const server = createServer("search");
       const controller = new AbortController();
       const connecting = connectWith(server, controller.signal, () => ({ client, transport }));
       const connectOptions = await started.promise;
@@ -869,8 +973,7 @@ nodeTest(
           started.resolve();
           return phase === "initialize" ? wait.promise : Promise.resolve();
         };
-        /** @type {import("../src/servers.ts").ManagedServer} */
-        const server = { id: "search", label: "shutdown race", kind: "http" };
+        const server = createServer("search");
         const pending = connectWith(server, undefined, async () => {
           if (phase === "authentication") {
             started.resolve();
