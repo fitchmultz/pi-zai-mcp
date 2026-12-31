@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test as nodeTest } from "node:test";
-import {
-  createNativeFixture,
-  openBoundSession,
-  PACKAGE_ROOT,
-  readStatusEntries,
-} from "./helpers/native-harness.mjs";
+import { isRecord } from "../src/tools.ts";
+import { createNativeFixture, openBoundSession, PACKAGE_ROOT } from "./helpers/native-harness.mjs";
 
 nodeTest(
   "startup defers MCP client imports, declares tool prompt metadata, and routes status by mode",
@@ -36,14 +32,34 @@ nodeTest(
 
     await using cleanup = new AsyncDisposableStack();
     const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: "unit-test-key" });
-    const { session, notifications } = await openBoundSession(cleanup, {
+    const { session } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
     });
 
-    const entries = await readStatusEntries(session, notifications);
-    assert.equal(entries.length, 4);
+    const command = session.extensionRunner.getCommand("zai-mcp-status");
+    assert.ok(command !== undefined);
+    const baseCtx = session.extensionRunner.createCommandContext();
+    /** @type {unknown} */
+    let entries;
+    await command.handler("", {
+      ...baseCtx,
+      hasUI: true,
+      mode: "rpc",
+      ui: {
+        ...baseCtx.ui,
+        notify: (message, type) => {
+          assert.equal(type, "info");
+          entries = JSON.parse(message);
+        },
+      },
+    });
+    assert.ok(Array.isArray(entries) && entries.every(isRecord));
+    assert.deepEqual(
+      entries.map((entry) => entry["id"]),
+      ["search", "reader", "zread", "vision"],
+    );
     for (const entry of entries) {
       assert.equal(entry["toolRegistered"], true);
       assert.equal(entry["connected"], false);
@@ -63,10 +79,6 @@ nodeTest(
         `${name} names itself in every prompt guideline`,
       );
     }
-
-    const command = session.extensionRunner.getCommand("zai-mcp-status");
-    assert.ok(command !== undefined);
-    const baseCtx = session.extensionRunner.createCommandContext();
 
     for (const [mode, stream] of /** @type {const} */ ([
       ["json", process.stderr],
