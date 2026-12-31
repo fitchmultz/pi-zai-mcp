@@ -2,7 +2,7 @@
 
 ## Overview
 
-Unofficial Pi package exposing four curated Z.AI MCP tools (`z_ai_search`, `z_ai_reader`, `z_ai_zread`, `z_ai_vision`) across split extension entrypoints plus `/zai-mcp-status`. Install with `pi install npm:pi-zai-mcp` on official Pi or Fitch Pi 1.9.0+. The npm package ships TypeScript sources, not a standalone MCP client or a model provider.
+Unofficial Pi package exposing four curated Z.AI MCP tools (`z_ai_search`, `z_ai_reader`, `z_ai_zread`, `z_ai_vision`) across split extension entrypoints plus `/zai-mcp-status`. Install with `pi install npm:pi-zai-mcp` on [supported Pi hosts](docs/reference.md). The npm package ships TypeScript sources, not a standalone MCP client or a model provider.
 
 Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
 
@@ -22,9 +22,9 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 ## Invariants and gotchas
 
 - Before writing new code, search the repository for existing functions that already do what you need, and call them instead of writing your own.
-- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md) and [Strict Oxlint and Oxfmt](https://fitchhub.com/standards/oxlint-oxfmt.md). Pinned standard versions (`v1.8` / `v6.4`) and standing waivers live in [`.fitchhub/standards-record.json`](.fitchhub/standards-record.json); see [docs/development.md](docs/development.md#strict-oxlint-and-oxfmt).
+- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md) and [Strict Oxlint and Oxfmt](https://fitchhub.com/standards/oxlint-oxfmt.md). Pinned versions and standing waivers live in [`.fitchhub/standards-record.json`](.fitchhub/standards-record.json); see [docs/development.md](docs/development.md#strict-oxlint-and-oxfmt).
 - Never automatically replay failed or cancelled tool calls. Isolate the vision child's credentials, environment and working directory. Keep status scoped to the active session.
-- Only run `npm publish` when `pi-zai-mcp` is already published on the `fitchmultz` npm account; otherwise commit and push without publishing.
+- Publish only through the trusted automatic npm release workflow. Update all shared qualification, versioning, and release workflow pins together to one reviewed commit.
 - Keep the tested Pi floor in [`docs/reference.md`](docs/reference.md) and keep `@earendil-works/pi-*` and `typebox` as optional `*` peers owned by the host.
 - Every JS and TS file is typechecked and linted (`checkJs: true`, `test/quality-language.test.mjs`). `scripts/check-lint-directives.mjs` restricts inline lint suppressions to standalone single-rule `// oxlint-disable-next-line <rule> -- <specific reason>` comments and limits compiler suppressions to described `@ts-expect-error` assertions in dedicated `*.test-d` or `*.spec-d` type-test files.
 - `tools/check-size.sh`, `tools/check-waivers.mjs --probe`, `scripts/check-workflow-pins.mjs`, and `scripts/check-packed-consumer.mjs` enforce file-size caps, standing-waiver validity, GitHub Actions SHA pinning, and packed-tarball consumer integrity.

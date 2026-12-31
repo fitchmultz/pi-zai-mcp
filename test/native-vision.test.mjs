@@ -98,8 +98,9 @@ function waitForMarkerPid(file, marker) {
 
 nodeTest(
   "real offline vision child drains high-volume stderr, isolates credentials/env/logs, and resolves per-call media sources",
-  async (t) => {
-    const fixture = await createNativeFixture(t, {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, {
       Z_AI_API_KEY: " \tbEaReR\tsynthetic-zai-credential ",
       SERVER_NAME: "fixture-flood-stderr",
     });
@@ -117,7 +118,7 @@ nodeTest(
       writeFile(join(fixture.root, "clip.mp4"), videoBytes),
     ]);
 
-    const { session, errors } = await openBoundSession(t, {
+    const { session, errors } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -232,7 +233,8 @@ nodeTest(
 nodeTest(
   "vision initialize and call cancellation/timeout retire the child before the next queued request",
   async (t) => {
-    const fixture = await createNativeFixture(t, {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, {
       Z_AI_API_KEY: "synthetic-zai-credential",
     });
     const exerciseTimeout = "1500";
@@ -247,15 +249,16 @@ nodeTest(
       { phase: "initialize", mode: "cancel" },
       { phase: "initialize", mode: "timeout" },
     ]) {
-      await t.test(`${phase}/${mode}`, async (subtest) => {
-        isolateEnv(subtest, {
+      await t.test(`${phase}/${mode}`, async () => {
+        await using caseCleanup = new AsyncDisposableStack();
+        isolateEnv(caseCleanup, {
           Z_AI_MCP_TIMEOUT_MS:
             phase === "initialize" && mode === "timeout" ? exerciseTimeout : startupTimeout,
         });
         const serverName = `fixture-hold-${phase}-${mode}`;
         const caseLog = join(fixture.root, `${serverName}.log`);
         await writeFile(caseLog, "", { mode: 0o600 });
-        const { session, errors } = await openBoundSession(subtest, {
+        const { session, errors } = await openBoundSession(caseCleanup, {
           cwd: fixture.root,
           agentDir: fixture.agentDir,
           additionalExtensionPaths: [PACKAGE_ROOT],

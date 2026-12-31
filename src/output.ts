@@ -6,31 +6,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord, stringValue } from "./tools.ts";
-
-function unwrapJsonString(text: string): string {
-  let current = text;
-  while (true) {
-    const trimmed = current.trim();
-    if (!trimmed.startsWith('"')) {
-      return current;
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed !== "string") {
-        return current;
-      }
-      current = parsed;
-    } catch (error) {
-      if (error instanceof SyntaxError) {
-        return current;
-      }
-      throw error;
-    }
-  }
-}
+import { isRecord, stringValue, unwrapJsonString } from "./tools.ts";
 
 function summarizeResource(resource: Readonly<Record<string, unknown>>): string {
   const label = `[Resource: ${stringValue(resource["uri"], "unknown")}]`;
@@ -216,10 +194,20 @@ async function saveOutput(text: string, signal: AbortSignal | undefined): Promis
     signal?.throwIfAborted();
     return file;
   } catch (error) {
-    await rm(dir, { recursive: true, force: true }).catch((cleanupError: unknown) => {
-      reportSpillCleanupFailure("remove", dir, cleanupError);
-    });
+    await discardOutput(file);
     throw error;
+  }
+}
+
+export async function discardOutput(file: string | undefined): Promise<void> {
+  if (file === undefined) {
+    return;
+  }
+  const dir = dirname(file);
+  try {
+    await rm(dir, { recursive: true, force: true });
+  } catch (error) {
+    reportSpillCleanupFailure("remove", dir, error);
   }
 }
 
@@ -227,9 +215,9 @@ export async function boundError(
   error: unknown,
   redact?: (text: string) => string,
   signal?: AbortSignal,
-): Promise<Error> {
+): Promise<Readonly<{ error: Error; file: string | undefined }>> {
   const text = error instanceof Error ? error.message : stringValue(error);
   const bounded = await truncateForTool(redact?.(text) ?? text, { signal });
   // Do not expose SDK stacks, causes, or arbitrary error data alongside the sanitized message.
-  return new Error(bounded.content);
+  return { error: new Error(bounded.content), file: bounded.details.file };
 }

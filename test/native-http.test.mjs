@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs, {
   access,
   chmod,
@@ -37,7 +38,7 @@ import { isRecord } from "../src/tools.ts";
 import { isolateEnv } from "./helpers/env.mjs";
 import {
   createNativeFixture,
-  createSharedServicesBinder,
+  createSessionBinder,
   invokeTool,
   openBoundSession,
   PACKAGE_ROOT,
@@ -57,7 +58,6 @@ const MIRRORED_TEXT = `  ${JSON.stringify({
   body: MIRRORED_RESULT.body,
 })}`;
 
-/** @typedef {import("node:test").TestContext} TestContext */
 /** @typedef {import("node:http").IncomingMessage} FixtureRequest */
 /** @typedef {import("node:http").ServerResponse} FixtureResponse */
 /** @typedef {import("@modelcontextprotocol/sdk/types.js").CallToolRequest["params"]} CallParams */
@@ -109,8 +109,8 @@ function searchFixtureResult(query) {
   }
 }
 
-/** @param {TestContext} t */
-async function startHttpMcpFixture(t) {
+/** @param {AsyncDisposableStack} cleanup */
+async function startHttpMcpFixture(cleanup) {
   /** @type {HttpCall[]} */
   const calls = [];
   /** @type {string[]} */
@@ -210,14 +210,18 @@ async function startHttpMcpFixture(t) {
       },
     );
   });
-  await new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      resolve(undefined);
-    });
+  cleanup.defer(() => {
+    const closed = server[Symbol.asyncDispose]();
+    server.closeAllConnections();
+    return closed;
   });
+  await once(server.listen(0, "127.0.0.1"), "listening");
   const address = server.address();
   assert.ok(address !== null && typeof address !== "string");
   const originalFetch = globalThis.fetch;
+  cleanup.defer(() => {
+    globalThis.fetch = originalFetch;
+  });
   globalThis.fetch = (input, options) => {
     let url;
     if (typeof input === "string") {
@@ -233,13 +237,6 @@ async function startHttpMcpFixture(t) {
     urls.push(url);
     return originalFetch(`http://127.0.0.1:${address.port}${target.pathname}`, options);
   };
-  t.after(async () => {
-    globalThis.fetch = originalFetch;
-    server.closeAllConnections();
-    await new Promise((resolve) => {
-      server.close(resolve);
-    });
-  });
   return {
     calls,
     urls,
@@ -249,16 +246,16 @@ async function startHttpMcpFixture(t) {
   };
 }
 
-/** @param {string} agentDir */
-async function registryFor(agentDir) {
-  return new ModelRegistry(
-    await ModelRuntime.create({
-      authPath: join(agentDir, "auth.json"),
-      modelsPath: join(agentDir, "models.json"),
-      modelsStore: new InMemoryModelsStore(),
-      allowModelNetwork: false,
-    }),
-  );
+/** @param {AsyncDisposableStack} cleanup @param {string} agentDir */
+async function registryFor(cleanup, agentDir) {
+  const runtime = await ModelRuntime.create({
+    authPath: join(agentDir, "auth.json"),
+    modelsPath: join(agentDir, "models.json"),
+    modelsStore: new InMemoryModelsStore(),
+    allowModelNetwork: false,
+  });
+  cleanup.defer(() => runtime.dispose());
+  return new ModelRegistry(runtime);
 }
 
 /** @param {string} value @param {readonly string[]} [secrets] */
@@ -273,13 +270,14 @@ function assertNoCredential(
 
 nodeTest(
   "ModelRegistry resolves env precedence, China/custom Z.AI providers, and lazy !command auth",
-  async (t) => {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
     const root = await mkdtemp(join(tmpdir(), "pi-zai-mcp-auth-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    cleanup.defer(() => rm(root, { recursive: true, force: true }));
 
     const zaiDir = join(root, "zai");
     await mkdir(zaiDir, { recursive: true });
-    isolateEnv(t, {
+    isolateEnv(cleanup, {
       Z_AI_API_KEY: undefined,
       ZAI_API_KEY: undefined,
       ZAI_CODING_CN_API_KEY: undefined,
@@ -292,7 +290,7 @@ nodeTest(
       }),
       "utf8",
     );
-    const zaiRegistry = await registryFor(zaiDir);
+    const zaiRegistry = await registryFor(cleanup, zaiDir);
     assert.deepEqual(await getServiceAuth(zaiRegistry), { key: "stored-key", platform: "ZAI" });
     process.env["Z_AI_API_KEY"] = " \t ";
     assert.deepEqual(await getServiceAuth(zaiRegistry), { key: "stored-key", platform: "ZAI" });
@@ -314,7 +312,7 @@ nodeTest(
       JSON.stringify({ "zai-coding-cn": { type: "api_key", key: "cn-stored-key" } }),
       "utf8",
     );
-    const cnRegistry = await registryFor(cnDir);
+    const cnRegistry = await registryFor(cleanup, cnDir);
     assert.deepEqual(await getServiceAuth(cnRegistry), { key: "cn-stored-key", platform: "ZHIPU" });
     process.env["ZAI_CODING_CN_API_KEY"] = "cn-env-key";
     assert.deepEqual(await getServiceAuth(cnRegistry), { key: "cn-env-key", platform: "ZHIPU" });
@@ -355,7 +353,7 @@ nodeTest(
       }),
       "utf8",
     );
-    const customRegistry = await registryFor(customDir);
+    const customRegistry = await registryFor(cleanup, customDir);
     assert.deepEqual(await getServiceAuth(customRegistry), {
       key: "custom-zai-key",
       platform: "ZHIPU",
@@ -376,7 +374,7 @@ nodeTest(
       "utf8",
     );
     await assert.rejects(() => access(marker));
-    const cmdRegistry = await registryFor(cmdDir);
+    const cmdRegistry = await registryFor(cleanup, cmdDir);
     const hostRefreshRuns = await readFile(marker, "utf8");
     assert.equal(hasApiKeySource(cmdRegistry), true);
     assert.equal(await readFile(marker, "utf8"), hostRefreshRuns);
@@ -388,9 +386,10 @@ nodeTest(
 
 nodeTest(
   "DefaultResourceLoader loads five split resources, enforces schemas, renders errors, and releases transports on reload/shutdown",
-  async (t) => {
-    const fixture = await createNativeFixture(t);
-    const http = await startHttpMcpFixture(t);
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup);
+    const http = await startHttpMcpFixture(cleanup);
 
     const loader = new DefaultResourceLoader({
       cwd: fixture.root,
@@ -418,7 +417,7 @@ nodeTest(
       assert.deepEqual([...extension.tools.keys()], [tool]);
     }
 
-    const bound = await openBoundSession(t, {
+    const bound = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -555,12 +554,13 @@ nodeTest(
 nodeTest(
   "handshake failures and request timeouts retire the remote session without replay",
   async (t) => {
-    const fixture = await createNativeFixture(t, {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, {
       Z_AI_API_KEY: "synthetic-failed-notification",
       Z_AI_MCP_TIMEOUT_MS: "500",
     });
-    const http = await startHttpMcpFixture(t);
-    const { session } = await openBoundSession(t, {
+    const http = await startHttpMcpFixture(cleanup);
+    const { session } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -622,10 +622,11 @@ nodeTest(
 
 nodeTest(
   "cancellation or shutdown while formatting a large result or error leaves no spill",
-  async (t) => {
-    const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-    await startHttpMcpFixture(t);
-    const { session } = await openBoundSession(t, {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+    await startHttpMcpFixture(cleanup);
+    const { session } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -663,46 +664,45 @@ nodeTest(
   },
 );
 
-nodeTest(
-  "result and error formatting run after the per-server call lock is released",
-  async (t) => {
-    const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-    await startHttpMcpFixture(t);
-    const { session } = await openBoundSession(t, {
-      cwd: fixture.root,
-      agentDir: fixture.agentDir,
-      additionalExtensionPaths: [PACKAGE_ROOT],
-    });
-    await invokeTool(session, "z_ai_search", { query: "connect" });
-    const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
-    assert.ok(owner?.redact !== undefined);
-    const { redact } = owner;
-    /** @type {(Promise<void> | undefined)[]} */
-    const queuesDuringFormatting = [];
-    process.env["TMPDIR"] = fixture.root;
-    owner.redact = (text) => {
-      if (text.includes("private")) {
-        queuesDuringFormatting.push(owner.callQueue);
-      }
-      return redact(text);
-    };
-    await invokeTool(session, "z_ai_search", { query: "spill-result" });
-    await assert.rejects(
-      invokeTool(session, "z_ai_search", { query: "large-error" }),
-      /MCP tool reported an error/,
-    );
-    await assert.rejects(
-      invokeTool(session, "z_ai_search", { query: "large-http-error" }),
-      /output truncated/,
-    );
-    assert.deepEqual(queuesDuringFormatting, [undefined, undefined, undefined]);
-  },
-);
+nodeTest("result and error formatting run after the per-server call lock is released", async () => {
+  await using cleanup = new AsyncDisposableStack();
+  const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(cleanup);
+  const { session } = await openBoundSession(cleanup, {
+    cwd: fixture.root,
+    agentDir: fixture.agentDir,
+    additionalExtensionPaths: [PACKAGE_ROOT],
+  });
+  await invokeTool(session, "z_ai_search", { query: "connect" });
+  const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
+  assert.ok(owner?.redact !== undefined);
+  const { redact } = owner;
+  /** @type {(Promise<void> | undefined)[]} */
+  const queuesDuringFormatting = [];
+  process.env["TMPDIR"] = fixture.root;
+  owner.redact = (text) => {
+    if (text.includes("private")) {
+      queuesDuringFormatting.push(owner.callQueue);
+    }
+    return redact(text);
+  };
+  await invokeTool(session, "z_ai_search", { query: "spill-result" });
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-error" }),
+    /MCP tool reported an error/,
+  );
+  await assert.rejects(
+    invokeTool(session, "z_ai_search", { query: "large-http-error" }),
+    /output truncated/,
+  );
+  assert.deepEqual(queuesDuringFormatting, [undefined, undefined, undefined]);
+});
 
-nodeTest("cancelling the next running call preserves the preceding service failure", async (t) => {
-  const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-  await startHttpMcpFixture(t);
-  const { session, notifications } = await openBoundSession(t, {
+nodeTest("cancelling the next running call preserves the preceding service failure", async () => {
+  await using cleanup = new AsyncDisposableStack();
+  const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+  await startHttpMcpFixture(cleanup);
+  const { session, notifications } = await openBoundSession(cleanup, {
     cwd: fixture.root,
     agentDir: fixture.agentDir,
     additionalExtensionPaths: [PACKAGE_ROOT],
@@ -729,9 +729,10 @@ nodeTest("cancelling the next running call preserves the preceding service failu
 nodeTest(
   "cancellation during error bounding cannot suppress an earlier successful spill",
   async (t) => {
-    const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-    await startHttpMcpFixture(t);
-    const { session, notifications } = await openBoundSession(t, {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+    await startHttpMcpFixture(cleanup);
+    const { session, notifications } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -778,10 +779,11 @@ nodeTest(
 
 nodeTest(
   "closed and expired HTTP MCP sessions recover only on the next explicit call without replay",
-  async (t) => {
-    const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-    const http = await startHttpMcpFixture(t);
-    const { session, notifications, errors } = await openBoundSession(t, {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+    const http = await startHttpMcpFixture(cleanup);
+    const { session, notifications, errors } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -832,13 +834,14 @@ nodeTest(
 
 nodeTest(
   "HTTP credentials validate pre-transport, redact across errors and spills, and preserve mirrored vs large outputs",
-  async (t) => {
-    const fixture = await createNativeFixture(t, {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, {
       Z_AI_API_KEY: RAW_SEARCH_KEY,
       ZAI_API_KEY: RAW_FALLBACK_KEY,
     });
-    const http = await startHttpMcpFixture(t);
-    const { session, notifications, errors } = await openBoundSession(t, {
+    const http = await startHttpMcpFixture(cleanup);
+    const { session, notifications, errors } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -857,32 +860,26 @@ nodeTest(
     );
 
     if (process.platform !== "win32") {
-      const sharedTemp = await mkdtemp("/tmp/zai-mcp-shared-");
+      await using sharedCleanup = new AsyncDisposableStack();
+      const sharedTemp = await mkdtemp(join(tmpdir(), "zai-mcp-shared-"));
+      sharedCleanup.defer(() => rm(sharedTemp, { recursive: true, force: true }));
       await chmod(sharedTemp, 0o777);
-      const previousTemp = process.env["TMPDIR"];
       const previousUmask = process.umask(0o022);
-      process.env["TMPDIR"] = sharedTemp;
-      try {
-        const large = await invokeTool(session, "z_ai_search", { query: "large-output" });
-        assert.ok(isRecord(large.structuredContent));
-        assert.equal(large.structuredContent["truncated"], true);
-        const file = large.structuredContent["file"];
-        assert.ok(typeof file === "string");
-        assert.equal(
-          await readFile(file, "utf8"),
-          "private search result" + "\n\nprivate search result".repeat(159_999),
-        );
-        assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
-        assert.equal((await stat(file)).mode & 0o777, 0o600);
-      } finally {
+      sharedCleanup.defer(() => {
         process.umask(previousUmask);
-        if (previousTemp === undefined) {
-          delete process.env["TMPDIR"];
-        } else {
-          process.env["TMPDIR"] = previousTemp;
-        }
-        await rm(sharedTemp, { recursive: true, force: true });
-      }
+      });
+      isolateEnv(sharedCleanup, { TMPDIR: sharedTemp });
+      const large = await invokeTool(session, "z_ai_search", { query: "large-output" });
+      assert.ok(isRecord(large.structuredContent));
+      assert.equal(large.structuredContent["truncated"], true);
+      const file = large.structuredContent["file"];
+      assert.ok(typeof file === "string");
+      assert.equal(
+        await readFile(file, "utf8"),
+        "private search result" + "\n\nprivate search result".repeat(159_999),
+      );
+      assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
+      assert.equal((await stat(file)).mode & 0o777, 0o600);
     }
 
     const owner = getActiveServers(session.sessionManager).find((entry) => entry.id === "search");
@@ -1003,13 +1000,26 @@ nodeTest(
 );
 
 nodeTest(
-  "BigModel credentials route search, reader, and zread with a single normalized Bearer prefix",
+  "BigModel credentials route search, reader, and zread and shutdown stays on loopback",
   async (t) => {
-    const fixture = await createNativeFixture(t, {
+    const fetchLoopback = globalThis.fetch;
+    /** @type {string[]} */
+    const unroutedMethods = [];
+    /** @type {typeof fetch} */
+    const rejectExternal = (input, options) => {
+      if (typeof input === "string" && input.startsWith("http://127.0.0.1:")) {
+        return fetchLoopback(input, options);
+      }
+      unroutedMethods.push(options?.method ?? "GET");
+      return Promise.resolve(new Response(null, { status: 403 }));
+    };
+    t.mock.method(globalThis, "fetch", rejectExternal);
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, {
       ZAI_CODING_CN_API_KEY: "  bEaReR   synthetic-cn-credential  ",
     });
-    const http = await startHttpMcpFixture(t);
-    const { session, errors } = await openBoundSession(t, {
+    const http = await startHttpMcpFixture(cleanup);
+    const { session, errors } = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -1029,18 +1039,27 @@ nodeTest(
       "https://open.bigmodel.cn/api/mcp/zread/mcp",
     ]);
     assert.ok(http.calls.every((call) => call.auth === "Bearer synthetic-cn-credential"));
+    await cleanup.disposeAsync();
+    assert.deepEqual(unroutedMethods, [], "teardown must keep vendor requests on loopback");
+    assert.equal(http.deletions.length, 3);
+    assert.deepEqual(
+      new Set(http.deletions.map((headers) => headers["mcp-session-id"])),
+      new Set(http.calls.map((call) => call.sessionId)),
+    );
     assert.deepEqual(errors, []);
   },
 );
 
 nodeTest(
   "a shared extension can bind a live server after its last session shuts down",
-  async (t) => {
-    const fixture = await createNativeFixture(t, { Z_AI_API_KEY: RAW_SEARCH_KEY });
-    const http = await startHttpMcpFixture(t);
-    const bind = await createSharedServicesBinder(t, {
+  async () => {
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup, { Z_AI_API_KEY: RAW_SEARCH_KEY });
+    const http = await startHttpMcpFixture(cleanup);
+    const bind = await createSessionBinder(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
+      additionalExtensionPaths: [PACKAGE_ROOT],
     });
     const first = await bind();
     await invokeTool(first.session, "z_ai_search", { query: "first" });
@@ -1056,17 +1075,18 @@ nodeTest(
 
 nodeTest(
   "concurrent sessions, trusted project overrides, and shared services isolate status and error notifications",
-  async (t) => {
+  async () => {
     initTheme("dark", false);
-    const fixture = await createNativeFixture(t);
-    const http = await startHttpMcpFixture(t);
+    await using cleanup = new AsyncDisposableStack();
+    const fixture = await createNativeFixture(cleanup);
+    const http = await startHttpMcpFixture(cleanup);
 
-    const first = await openBoundSession(t, {
+    const first = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
     });
-    const second = await openBoundSession(t, {
+    const second = await openBoundSession(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
       additionalExtensionPaths: [PACKAGE_ROOT],
@@ -1109,7 +1129,7 @@ nodeTest(
         packages: [{ source: PACKAGE_ROOT, extensions: ["!extensions/zai-mcp-vision.ts"] }],
       }),
     );
-    const filtered = await openBoundSession(t, {
+    const filtered = await openBoundSession(cleanup, {
       cwd: projectDir,
       agentDir: fixture.agentDir,
       useFileSettings: true,
@@ -1128,9 +1148,10 @@ nodeTest(
     );
     await filtered.close();
 
-    const bindSharedSession = await createSharedServicesBinder(t, {
+    const bindSharedSession = await createSessionBinder(cleanup, {
       cwd: fixture.root,
       agentDir: fixture.agentDir,
+      additionalExtensionPaths: [PACKAGE_ROOT],
     });
     const terminationsBefore = http.terminations();
     const sharedFirst = await bindSharedSession();

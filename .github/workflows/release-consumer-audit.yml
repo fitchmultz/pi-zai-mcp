@@ -40,6 +40,12 @@ jobs:
           ref: ${{ inputs.automation-ref }}
           path: automation
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source-ref }}
+          path: candidate-source
+          sparse-checkout: .fitchhub
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.15.1"
@@ -87,25 +93,57 @@ jobs:
           cp package-lock.json "$evidence/package-lock.json"
           audit_status=0
           npm audit --omit=dev --json > "$evidence/audit.json" || audit_status=$?
-          if [ "$audit_status" -gt 1 ] || ! jq -e \
-            '(.auditReportVersion == 2) and ((.metadata.vulnerabilities | type) == "object") and ((.vulnerabilities | type) == "object") and (has("error") | not)' \
+          if [ "$audit_status" -gt 1 ] || ! jq -e --argjson status "$audit_status" \
+            '.auditReportVersion == 2 and (has("error") | not) and
+             (.vulnerabilities | type == "object") and
+             (.vulnerabilities | length) == .metadata.vulnerabilities.total and
+             ((.metadata.vulnerabilities.total == 0) == ($status == 0))' \
             "$evidence/audit.json" > /dev/null; then
             echo "The fresh consumer audit did not complete." >&2
             exit 1
           fi
           {
             printf '## Fresh npm consumer audit\n\nCandidate SHA-256: %s\n\n' "$sha256"
-            printf 'npm audit exit: %s. Advisory findings are reported here; the separate repository production audit remains a blocking gate.\n\n' "$audit_status"
+            printf 'npm audit exit: %s. Only the reviewed vendor findings below are advisory. The repository production audit must be clean.\n\n' "$audit_status"
             jq -r '.metadata.vulnerabilities | to_entries[] | "- \(.key): \(.value)"' "$evidence/audit.json"
             printf '\nAffected packages:\n\n'
-            jq -r '.vulnerabilities | to_entries[] | "- \(.key): \(.value.severity)"' "$evidence/audit.json"
+            jq -r '.vulnerabilities[] | "- \(.name) (\(.severity)): \([.via[] | .url? // .] | join(", "))"' "$evidence/audit.json"
             printf '\nThe complete audit report and resolved consumer lock are retained as an artifact.\n'
           } >> "$GITHUB_STEP_SUMMARY"
+          # V19-PZM-5 covers only the stdio vendor graph. Re-review any change, including removals.
+          if [ "$audit_status" -eq 1 ]; then
+            jq -e --slurpfile lock package-lock.json \
+              --slurpfile record "$GITHUB_WORKSPACE/candidate-source/.fitchhub/standards-record.json" \
+              --slurpfile package "$GITHUB_WORKSPACE/candidate-source/package.json" '
+              def version($path): $lock[0].packages[$path].version;
+              def checked($name; $path; $version; $via):
+                .vulnerabilities[$name] as $entry |
+                $entry.name == $name and $entry.nodes == [$path] and
+                version($path) == $version and
+                ($entry.via | map(if type == "string" then . else .url end) | sort) == ($via | sort);
+              def advisories: map("https://github.com/advisories/" + .);
+              any($record[0].waivers[];
+                .decisionRef == "V19-PZM-5" and .rule == "agent-baseline/8/required-gate-failure-propagation" and
+                .scope == ".github/workflows/release-consumer-audit.yml" and .expiresOn >= (now | strftime("%Y-%m-%d"))) and
+              (.vulnerabilities | length) == 5 and
+              checked("pi-zai-mcp"; "node_modules/pi-zai-mcp"; $package[0].version; ["@z_ai/mcp-server"]) and
+              checked("@z_ai/mcp-server"; "node_modules/@z_ai/mcp-server"; "0.1.6"; ["@modelcontextprotocol/sdk", "zod"]) and
+              checked("@hono/node-server"; "node_modules/@hono/node-server"; "1.19.20"; ["GHSA-rmxm-3fg6-px4f"] | advisories) and
+              checked("zod"; "node_modules/@z_ai/mcp-server/node_modules/zod"; "3.25.76"; ["GHSA-mrhx-c7xc-m3w5"] | advisories) and
+              checked("@modelcontextprotocol/sdk"; "node_modules/@modelcontextprotocol/sdk"; "1.26.0"; [
+                "GHSA-22jm-h49p-29qw", "GHSA-46jr-4wx8-v453", "GHSA-rvq5-wwqv-78pq",
+                "GHSA-f897-62hf-6gxq", "GHSA-6prh-2h8m-c8cw", "GHSA-6qxp-vccf-f47h"
+              ] | advisories)
+            ' "$evidence/audit.json" > /dev/null || {
+              echo "Fresh consumer findings changed. Review the retained audit and update V19-PZM-5." >&2
+              exit 1
+            }
+          fi
       - name: Retain the consumer audit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zai-consumer-audit-${{ inputs.source-ref }}
           path: ${{ runner.temp }}/zai-consumer-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7

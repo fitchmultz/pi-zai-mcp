@@ -1,40 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstatSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
+import { listMaintainedFiles, sourceExtension } from "../scripts/maintained-files.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const oxlint = join(repo, "node_modules/.bin/oxlint");
 const tsc = join(repo, "node_modules/.bin/tsc");
-const sourceExtension = /\.[cm]?[jt]sx?$/;
 /** @type {import("node:child_process").ExecFileSyncOptionsWithStringEncoding} */
 const cli = { cwd: repo, encoding: "utf8" };
 
-/** @param {string} filePath @returns {boolean} */
-function isExistingRegularFile(filePath) {
-  try {
-    return lstatSync(join(repo, filePath)).isFile();
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-}
-
 nodeTest("all maintained source is linted and belongs to the strict checked-JS/TS project", () => {
-  const maintainedFiles = execFileSync(
-    "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    cli,
-  )
-    .split("\0")
-    .filter((path) => path !== "" && isExistingRegularFile(path));
-  const inventory = [
-    ...new Set(maintainedFiles.filter((path) => sourceExtension.test(path))),
-  ].toSorted();
+  const maintainedFiles = listMaintainedFiles(repo);
+  const inventory = maintainedFiles.filter((path) => sourceExtension.test(path)).toSorted();
   assert.ok(inventory.length > 0);
   assert.deepEqual(
     maintainedFiles.filter((path) => /(?:^|\/)(?:tsconfig|jsconfig)(?:\.[^/]+)?\.json$/.test(path)),
@@ -61,6 +40,7 @@ nodeTest("all maintained source is linted and belongs to the strict checked-JS/T
   assert.ok(typeof config === "object" && config !== null && "compilerOptions" in config);
   const options = config.compilerOptions;
   assert.ok(typeof options === "object" && options !== null);
+  assert.ok("strict" in options && options.strict === true, "Use the strict compiler profile");
   assert.ok(
     "noCheck" in options && options.noCheck === false,
     "The compiler must report diagnostics",

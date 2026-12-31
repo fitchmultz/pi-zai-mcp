@@ -1,10 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
+import { listMaintainedFiles, sourceExtension } from "./maintained-files.mjs";
 
-const sourceExtension = /\.(?:[cm]?[jt]sx?)$/;
 const lintDirective = /^(?:(?:oxlint|eslint)-(?:disable|enable)|eslint-env\b)/i;
 const inlineLintConfig =
   /^(?:(?:oxlint|eslint)-(?:disable|enable|env)\b|(?:oxlint|eslint)\s+(?:[a-z0-9-]+(?:\/[a-z0-9-]+)?\s*:|global\b|globals\b))/i;
@@ -12,30 +10,9 @@ const lineBreak = /\r\n|[\r\n\u2028\u2029]/;
 const typeDirective = /^@ts-(?:ignore|nocheck|expect-error)/i;
 const typeTestFile = /\.(?:test|spec)-d\.(?:tsx?|[cm]ts)$/;
 const describedExpectation = /^@ts-expect-error(?=\s|:)\s*:?\s*(.+)$/;
-const describedDisable = /^oxlint-disable-next-line\s+[a-z0-9-]+(?:\/[a-z0-9-]+)?\s+--\s+(.+)$/;
+const describedDisable = /^oxlint-disable-next-line\s+([a-z0-9-]+(?:\/[a-z0-9-]+)?)\s+--\s+(.+)$/;
 const boilerplateReason =
   /^(?:intentionally (?:disabled|empty)|lint (?:exception|suppression)|needed (?:for|to)|ignore (?:this|the) (?:error|rule)|(?:required|needed) (?:here|for this (?:line|test))|false positive)[.!]?$/i;
-
-/** @param {string} path @returns {boolean} */
-function isRegularFile(path) {
-  try {
-    return lstatSync(path).isFile();
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** @returns {string[]} */
-function gitSourceFiles() {
-  return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-    encoding: "utf8",
-  })
-    .split("\0")
-    .filter((path) => sourceExtension.test(path) && isRegularFile(path));
-}
 
 /** @param {string} path @returns {Promise<string[]>} */
 async function explicitSourceFiles(path) {
@@ -108,13 +85,17 @@ function directiveViolation(path, source, comment, line) {
     lintDirective.test(directive) ||
     (comment.type === "Block" && inlineLintConfig.test(directive))
   ) {
-    const reason = describedDisable.exec(text)?.[1];
+    const [, rule, reason] = describedDisable.exec(text) ?? [];
     if (
       comment.type === "Line" &&
+      rule !== undefined &&
       reason !== undefined &&
       usefulReason(reason) &&
       source.slice(0, comment.start).split(lineBreak).at(-1)?.trim() === ""
     ) {
+      if (rule.split("/").at(-1) === "ban-ts-comment") {
+        return "Compiler-comment checks cannot be disabled.";
+      }
       return;
     }
     return "Lint directives must use a standalone // oxlint-disable-next-line <rule> -- <specific reason> comment.";
@@ -178,7 +159,7 @@ async function main() {
   }
   const files = new Set(
     paths.length === 0
-      ? gitSourceFiles()
+      ? listMaintainedFiles().filter((path) => sourceExtension.test(path))
       : (await Promise.all(paths.map(explicitSourceFiles))).flat(),
   );
   const results = await Promise.all(

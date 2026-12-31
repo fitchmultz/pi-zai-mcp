@@ -1,6 +1,5 @@
 import type { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type * as McpClient from "@modelcontextprotocol/client";
-import type * as McpStdio from "@modelcontextprotocol/client/stdio";
 import { createRequire } from "node:module";
 import { createCredentialRedactor, getServiceAuth } from "./auth.ts";
 import {
@@ -22,46 +21,6 @@ const DEFAULT_TIMEOUT_MS = 300_000;
 const SHUTDOWN_TIMEOUT_MS = 1_000;
 
 type McpClientModule = typeof McpClient;
-type McpStdioModule = typeof McpStdio;
-
-let mcpClientModulePromise: Promise<McpClientModule> | undefined;
-let mcpClientModule: McpClientModule | undefined;
-let mcpStdioModulePromise: Promise<McpStdioModule> | undefined;
-
-function loadMcpClientModule(): Promise<McpClientModule> {
-  mcpClientModulePromise ??= (async () => {
-    try {
-      const module = await import("@modelcontextprotocol/client");
-      mcpClientModule = module;
-      return module;
-    } catch (error) {
-      mcpClientModulePromise = undefined;
-      throw error;
-    }
-  })();
-  return mcpClientModulePromise;
-}
-
-function loadMcpStdioModule(): Promise<McpStdioModule> {
-  mcpStdioModulePromise ??= (async () => {
-    try {
-      return await import("@modelcontextprotocol/client/stdio");
-    } catch (error) {
-      mcpStdioModulePromise = undefined;
-      throw error;
-    }
-  })();
-  return mcpStdioModulePromise;
-}
-
-function isStreamableHttpTransport(
-  transport: Connection["transport"],
-): transport is StreamableHTTPClientTransport {
-  return (
-    mcpClientModule !== undefined &&
-    transport instanceof mcpClientModule.StreamableHTTPClientTransport
-  );
-}
 
 function configuredTimeoutMs(): number {
   const raw = process.env["Z_AI_MCP_TIMEOUT_MS"];
@@ -82,27 +41,48 @@ async function closeHttp(
   transport: StreamableHTTPClientTransport,
   sessionId: string,
   terminateTimeoutMs: number,
-  resumeSession?: PreparedConnection["resumeSession"],
+  resumeSession: PreparedConnection["resumeSession"],
+  SdkHttpError: McpClientModule["SdkHttpError"],
+  failures: string[],
 ): Promise<void> {
-  const active = resumeSession?.(sessionId) ?? transport;
+  let resumed: StreamableHTTPClientTransport | undefined;
   try {
-    if (active !== transport) {
+    resumed = resumeSession?.(sessionId);
+    if (resumed !== undefined) {
       const { protocolVersion } = transport;
       if (protocolVersion !== undefined) {
-        active.setProtocolVersion(protocolVersion);
+        resumed.setProtocolVersion(protocolVersion);
       }
-      await active.start();
+      await resumed.start();
     }
-    await withAbort(active.terminateSession(), AbortSignal.timeout(terminateTimeoutMs), () => "");
+    await withAbort(
+      (resumed ?? transport).terminateSession(),
+      AbortSignal.timeout(terminateTimeoutMs),
+      () => "Z.AI MCP session termination timed out.",
+    );
+  } catch (error) {
+    if (!(error instanceof SdkHttpError && error.status === 404)) {
+      failures.push("terminate HTTP session");
+    }
   } finally {
-    if (active !== transport) {
-      await active.close().catch(() => null);
+    if (resumed !== undefined) {
+      try {
+        await resumed.close();
+      } catch {
+        failures.push("close resumed HTTP transport");
+      }
     }
   }
 }
 
-function ownConnection(connection: PreparedConnection, onClosed: () => void) {
+function ownConnection(
+  owner: ManagedServer,
+  connection: PreparedConnection,
+  { StreamableHTTPClientTransport, SdkHttpError, SdkError, SdkErrorCode }: McpClientModule,
+  onClosed: () => void,
+) {
   const { client, transport, resumeSession } = connection;
+  const http = transport instanceof StreamableHTTPClientTransport;
   let connected = false;
   let transportClosed = false;
   const ended = new Promise<void>((resolve) => {
@@ -114,39 +94,53 @@ function ownConnection(connection: PreparedConnection, onClosed: () => void) {
   });
   const initialize = async (signal: AbortSignal, timeout: number) => {
     await client.connect(transport, { signal, timeout });
+    if (transportClosed) {
+      throw new Error("Z.AI MCP connection closed while connecting.");
+    }
     connected = true;
   };
   let closing: Promise<void> | undefined;
   const close = (terminateTimeoutMs = SHUTDOWN_TIMEOUT_MS) => {
     closing ??= (async () => {
-      if (isStreamableHttpTransport(transport)) {
-        const { sessionId } = transport;
-        if (sessionId !== undefined) {
-          // A failing initialize closes the SDK transport and aborts any DELETE using its signal.
-          await closeHttp(
-            transport,
-            sessionId,
-            terminateTimeoutMs,
-            connected && client.transport === transport ? undefined : resumeSession,
-          ).catch(() => null);
-        }
-        if (!transportClosed) {
-          await transport.close().catch(() => null);
-        }
-        return;
+      const failures: string[] = [];
+      if (http && transport.sessionId !== undefined) {
+        // A failing initialize closes the SDK transport and aborts any DELETE using its signal.
+        await closeHttp(
+          transport,
+          transport.sessionId,
+          terminateTimeoutMs,
+          connected && client.transport === transport ? undefined : resumeSession,
+          SdkHttpError,
+          failures,
+        );
       }
-      // SDK initialize failure may already clear pid while its child is still closing.
-      const spawned = client.transport === transport;
-      await Promise.resolve()
-        .then(() => transport.close())
-        .catch(() => null);
-      if (spawned) {
-        await ended;
+      if (!transportClosed) {
+        // SDK initialize failure may already clear pid while its child is still closing.
+        const waitForChild = !http && client.transport === transport;
+        try {
+          await transport.close();
+          if (waitForChild) {
+            await ended;
+          }
+        } catch {
+          failures.push("close transport");
+        }
+      }
+      if (failures.length > 0) {
+        // Session teardown is best effort. Never expose SDK error data or replace a call error.
+        try {
+          process.stderr.write(`Z.AI MCP ${owner.id} cleanup failed: ${failures.join("; ")}.\n`);
+        } catch {
+          // The diagnostic stream may already be closed during host shutdown.
+        }
       }
     })();
     return closing;
   };
-  return { client, transport, initialize, close };
+  const shouldDisconnect: Connection["shouldDisconnect"] = (error, sessionId) =>
+    (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) ||
+    (sessionId !== undefined && error instanceof SdkHttpError && error.status === 404);
+  return { client, transport, initialize, close, shouldDisconnect };
 }
 
 function invalidate(owner: ManagedServer, connection: Connection): void {
@@ -157,13 +151,12 @@ function invalidate(owner: ManagedServer, connection: Connection): void {
 }
 
 async function disconnect(owner: ManagedServer, connection: Connection): Promise<void> {
-  invalidate(owner, connection);
-  const closing = Promise.resolve()
-    .then(() => connection.close())
-    .catch(() => undefined);
-  if (owner.closed !== true) {
-    owner.disconnectPromise = closing;
+  if (owner.closed === true) {
+    return; // Shutdown already owns the active connection and any pending disconnect.
   }
+  invalidate(owner, connection);
+  const closing = connection.close();
+  owner.disconnectPromise = closing;
   try {
     await closing;
   } finally {
@@ -183,7 +176,10 @@ function serverSignal(owner: ManagedServer, signal: AbortSignal | undefined): Ab
 export async function connectWith(
   owner: ManagedServer,
   signal: AbortSignal | undefined,
-  createConnection: (signal: AbortSignal) => PreparedConnection | Promise<PreparedConnection>,
+  createConnection: (
+    signal: AbortSignal,
+    clientModule: McpClientModule,
+  ) => PreparedConnection | Promise<PreparedConnection>,
 ): Promise<Client> {
   if (owner.closed === true) {
     throw new Error("Z.AI MCP connection owner has shut down.");
@@ -210,18 +206,23 @@ export async function connectWith(
   const initialize = async () => {
     await owner.disconnectPromise;
     throwIfAborted(combinedSignal, abortMessage());
-    await loadMcpClientModule();
-    const prepared = await createConnection(combinedSignal);
-    const created = ownConnection(prepared, () => {
-      if (owner.connection === created && owner.closed !== true) {
+    const clientModule = await import("@modelcontextprotocol/client");
+    throwIfAborted(combinedSignal, abortMessage());
+    const prepared = await createConnection(combinedSignal, clientModule);
+    const created = ownConnection(owner, prepared, clientModule, () => {
+      if (
+        owner.connection === created &&
+        owner.connectionStatus === "connected" &&
+        owner.closed !== true
+      ) {
         owner.lastError = "Z.AI MCP connection closed.";
+        invalidate(owner, created);
       }
-      invalidate(owner, created);
     });
     connection = created;
     // Credential providers may finish after the caller has already timed out.
     if (combinedSignal.aborted) {
-      await created.close().catch(() => null);
+      await created.close();
       throw new Error(abortMessage());
     }
     owner.connection = created;
@@ -260,30 +261,31 @@ async function connect(
   registry: Registry,
   signal: AbortSignal,
 ): Promise<Client> {
-  const clientModule = await loadMcpClientModule();
-  return connectWith(owner, signal, async (connectSignal) => {
+  return connectWith(owner, signal, async (connectSignal, clientModule) => {
     const { redact, remember } = createCredentialRedactor();
     if (owner.closed !== true) {
       owner.redact = redact;
     }
     const auth = await getServiceAuth(registry, remember, connectSignal);
+    connectSignal.throwIfAborted();
     if (auth === undefined) {
       throw new Error(
         "Missing Z.ai API key. Set Z_AI_API_KEY/ZAI_API_KEY/ZAI_CODING_CN_API_KEY or run pi /login for the zai or zai-coding-cn provider.",
       );
     }
-    const client = new clientModule.Client({ name: "pi-zai-mcp", version: EXTENSION_VERSION });
+    const clientInfo = { name: "pi-zai-mcp", version: EXTENSION_VERSION };
     if (owner.kind === "http") {
       const url = new URL(httpServerUrl(owner.id, auth.platform));
       const requestInit = { headers: { Authorization: `Bearer ${auth.key}` } };
       return {
-        client,
+        client: new clientModule.Client(clientInfo),
         transport: new clientModule.StreamableHTTPClientTransport(url, { requestInit }),
         resumeSession: (sessionId) =>
           new clientModule.StreamableHTTPClientTransport(url, { requestInit, sessionId }),
       };
     }
-    const { StdioClientTransport } = await loadMcpStdioModule();
+    const { StdioClientTransport } = await import("@modelcontextprotocol/client/stdio");
+    connectSignal.throwIfAborted();
     const configuredMode = owner.env["Z_AI_MODE"];
     const env: Record<string, string> = {
       ...owner.env,
@@ -295,7 +297,7 @@ async function connect(
     };
     env["Z_AI_VISION_CHAT_COMPLETIONS_URL"] = visionCompletionsUrl(env, auth.platform);
     return {
-      client,
+      client: new clientModule.Client(clientInfo),
       transport: new StdioClientTransport({
         command: owner.command,
         args: owner.args,
@@ -321,8 +323,7 @@ async function withAbort<T>(
     return promise;
   }
   if (signal.aborted) {
-    promise.catch(() => null);
-    throw new Error(message());
+    return Promise.race([Promise.reject(new Error(message())), promise]);
   }
   const cancelled = Promise.withResolvers<never>();
   const onAbort = () => {
@@ -347,16 +348,14 @@ export async function runExclusive<T>(
       ? "Tool call was cancelled before it started."
       : "Tool call was cancelled while waiting for another Z.AI MCP call to finish.";
   const previous = owner.callQueue ?? Promise.resolve();
-  const run = previous
-    .catch(() => null)
-    .then(() => {
-      throwIfAborted(signal, "Tool call was cancelled before it started.");
-      if (owner.closed === true) {
-        throw new Error("Z.AI MCP connection owner has shut down.");
-      }
-      cancellation = "Tool call was cancelled while running Z.AI MCP.";
-      return operation(combinedSignal);
-    });
+  const run = previous.then(() => {
+    throwIfAborted(signal, "Tool call was cancelled before it started.");
+    if (owner.closed === true) {
+      throw new Error("Z.AI MCP connection owner has shut down.");
+    }
+    cancellation = "Tool call was cancelled while running Z.AI MCP.";
+    return operation(combinedSignal);
+  });
   const clearQueue = () => {
     if (owner.callQueue === queueTail) {
       owner.callQueue = undefined;
@@ -386,9 +385,8 @@ export async function callMcpTool(
     throw new Error("Z.AI MCP connection closed before the call started.");
   }
   onProgress?.(`Calling ${owner.label} ${toolName}...`);
-  const sessionId = isStreamableHttpTransport(connection.transport)
-    ? connection.transport.sessionId
-    : undefined;
+  const sessionId =
+    "sessionId" in connection.transport ? connection.transport.sessionId : undefined;
   try {
     return await connection.client.callTool(
       { name: toolName, arguments: args },
@@ -404,29 +402,12 @@ export async function callMcpTool(
       },
     );
   } catch (error) {
-    if (shouldDisconnect(error, combinedSignal, sessionId)) {
+    if (combinedSignal.aborted || connection.shouldDisconnect(error, sessionId)) {
       // The vendor ignores MCP cancellation; finish disposal before releasing this server's queue.
       await disconnect(owner, connection);
     }
     throw error;
   }
-}
-
-function shouldDisconnect(
-  error: unknown,
-  signal: AbortSignal,
-  sessionId: string | undefined,
-): boolean {
-  return (
-    signal.aborted ||
-    (mcpClientModule !== undefined &&
-      error instanceof mcpClientModule.SdkError &&
-      error.code === mcpClientModule.SdkErrorCode.RequestTimeout) ||
-    (sessionId !== undefined &&
-      mcpClientModule !== undefined &&
-      error instanceof mcpClientModule.SdkHttpError &&
-      error.data.status === 404)
-  );
 }
 
 export async function closeServer(
@@ -439,16 +420,13 @@ export async function closeServer(
   owner.closed = true;
   owner.controller?.abort();
   const connection = owner.connection;
-  const connecting = owner.connectPromise;
   const disconnecting = owner.disconnectPromise;
   owner.connection = undefined;
   owner.connectionStatus = "disconnected";
   owner.connectPromise = undefined;
   owner.callQueue = undefined;
-  connecting?.catch(() => null);
-  owner.closePromise = Promise.allSettled([
-    connection?.close(terminateTimeoutMs),
-    disconnecting,
-  ]).then(() => undefined);
+  owner.closePromise = Promise.all([disconnecting, connection?.close(terminateTimeoutMs)]).then(
+    () => undefined,
+  );
   return owner.closePromise;
 }

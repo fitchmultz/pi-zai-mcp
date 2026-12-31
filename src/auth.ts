@@ -83,19 +83,12 @@ export function createCredentialRedactor(): Readonly<{
 }
 
 function platformForUrl(value: string): ZaiPlatform | undefined {
-  try {
-    const host = new URL(value).hostname.toLowerCase();
-    if (host === "z.ai" || host.endsWith(".z.ai")) {
-      return "ZAI";
-    }
-    if (host === "bigmodel.cn" || host.endsWith(".bigmodel.cn")) {
-      return "ZHIPU";
-    }
-  } catch (error) {
-    if (error instanceof TypeError) {
-      return undefined;
-    }
-    throw error;
+  const host = URL.parse(value)?.hostname.toLowerCase();
+  if (host === "z.ai" || host?.endsWith(".z.ai") === true) {
+    return "ZAI";
+  }
+  if (host === "bigmodel.cn" || host?.endsWith(".bigmodel.cn") === true) {
+    return "ZHIPU";
   }
   return undefined;
 }
@@ -117,9 +110,9 @@ function zaiProviderCandidates(registry: Registry): ReadonlyMap<string, ZaiPlatf
 export function hasApiKeySource(registry: Registry): boolean {
   return (
     ENV_KEYS.some(([name]) => (process.env[name]?.trim().length ?? 0) > 0) ||
-    [...zaiProviderCandidates(registry).keys()].some(
-      (id) => registry.getProviderAuthStatus(id).configured,
-    )
+    zaiProviderCandidates(registry)
+      .keys()
+      .some((id) => registry.getProviderAuthStatus(id).configured)
   );
 }
 
@@ -148,6 +141,7 @@ export async function getServiceAuth(
   for (const [id, platform] of zaiProviderCandidates(registry)) {
     signal?.throwIfAborted();
     const raw = await providerApiKey(registry, id);
+    signal?.throwIfAborted();
     if (raw === undefined) {
       continue;
     }

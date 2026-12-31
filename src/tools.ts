@@ -36,37 +36,53 @@ function firstTextContent(result: TextResult): string {
   return result.content?.find((item) => item.type === "text")?.text ?? "";
 }
 
-function displayText(raw: string): { text: string; language?: string | undefined } {
-  let current = raw;
+export function unwrapJsonString(text: string): string {
+  let current = text;
   while (true) {
     const trimmed = current.trim();
-    if (trimmed.length === 0) {
-      return { text: current };
+    if (!trimmed.startsWith('"')) {
+      return current;
     }
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(trimmed);
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "string") {
+        return current;
+      }
+      current = parsed;
     } catch (error) {
       if (error instanceof SyntaxError) {
-        return {
-          text: current,
-          language: trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : undefined,
-        };
+        return current;
       }
       throw error;
     }
-    if (typeof parsed === "string") {
-      current = parsed;
-      continue;
+  }
+}
+
+function displayText(raw: string): { text: string; language?: string | undefined } {
+  const text = unwrapJsonString(raw);
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.startsWith('"')) {
+    return { text };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return {
+        text,
+        language: trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : undefined,
+      };
     }
-    try {
-      return { text: JSON.stringify(parsed, null, 2), language: "json" };
-    } catch (error) {
-      if (error instanceof RangeError) {
-        return { text: current };
-      }
-      throw error;
+    throw error;
+  }
+  try {
+    return { text: JSON.stringify(parsed, null, 2), language: "json" };
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return { text };
     }
+    throw error;
   }
 }
 
@@ -277,15 +293,8 @@ export function zreadArgs(params: Readonly<Record<string, unknown>>): Record<str
 }
 
 function isHttpUrl(value: string): boolean {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === "http:" || protocol === "https:";
-  } catch (error) {
-    if (error instanceof TypeError) {
-      return false;
-    }
-    throw error;
-  }
+  const protocol = URL.parse(value)?.protocol;
+  return protocol === "http:" || protocol === "https:";
 }
 
 function visionSource(value: string, cwd: string): string {

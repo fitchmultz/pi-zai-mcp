@@ -7,7 +7,7 @@ import {
   type ZaiExtensionAPI,
 } from "./register-tool.ts";
 import { isRecord } from "./tools.ts";
-import { boundError, summarizeMcpResult, truncateForTool } from "./output.ts";
+import { boundError, discardOutput, summarizeMcpResult, truncateForTool } from "./output.ts";
 import { callMcpTool, closeServer, runExclusive } from "./connections.ts";
 import {
   addActiveServer,
@@ -20,20 +20,10 @@ import { CredentialFormatError, hasApiKeySource } from "./auth.ts";
 
 const EXTENSION_NAME = "pi-zai-mcp";
 const RUNNING_CANCELLATION_MESSAGE = "Tool call was cancelled while running Z.AI MCP.";
-const callOrders = new WeakMap<ManagedServer, { next: bigint; latest: bigint }>();
-
-function callOrder(owner: ManagedServer) {
-  let order = callOrders.get(owner);
-  if (order === undefined) {
-    order = { next: 0n, latest: 0n };
-    callOrders.set(owner, order);
-  }
-  return order;
-}
 
 // Formatting can finish out of order. Only completed, non-cancelled calls advance status.
 function recordOutcome(owner: ManagedServer, token: bigint, error?: string): void {
-  const order = callOrder(owner);
+  const order = owner.callOrder;
   if (token > order.latest) {
     order.latest = token;
     owner.lastError = error;
@@ -49,12 +39,16 @@ async function boundCallError(
   let bounded: Error;
   try {
     callSignal.throwIfAborted();
-    bounded = await boundError(
+    const output = await boundError(
       error,
       error instanceof CredentialFormatError ? undefined : owner.redact,
       callSignal,
     );
-    callSignal.throwIfAborted();
+    if (callSignal.aborted) {
+      await discardOutput(output.file);
+      callSignal.throwIfAborted();
+    }
+    bounded = output.error;
   } catch (cause) {
     if (callSignal.aborted) {
       throw new Error(RUNNING_CANCELLATION_MESSAGE, { cause });
@@ -79,7 +73,10 @@ async function formatCuratedResult(
       throw new Error(`Z.AI MCP ${owner.id}/${toolName} failed:\n${text}`);
     }
     const truncated = await truncateForTool(owner.redact?.(text) ?? text, { signal: callSignal });
-    callSignal.throwIfAborted();
+    if (callSignal.aborted) {
+      await discardOutput(truncated.details.file);
+      callSignal.throwIfAborted();
+    }
     recordOutcome(owner, token);
     return {
       content: [{ type: "text", text: truncated.content }],
@@ -120,7 +117,7 @@ async function executeCuratedTool({
       : `Starting ${owner.label} ${toolName}...`,
   );
   const call = await runExclusive(owner, signal, async (callSignal) => {
-    const token = ++callOrder(owner).next;
+    const token = ++owner.callOrder.next;
     try {
       const result = await callMcpTool(
         { server: owner, toolName, args: cleanArgs(args), registry, signal: callSignal },
