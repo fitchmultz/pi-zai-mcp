@@ -4,8 +4,25 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+## 0.2.42 - 2026-12-31
+
+<!-- npm-release:unreleased:start -->
+
 - Cancelling a call as a large result or error finishes writing now removes the undelivered file. Files from earlier completed calls stay available.
 - If a Z.AI session fails to close, Pi reports which cleanup step failed without exposing credentials or replacing the original tool error.
+
+<!-- npm-release:unreleased:end -->
+
+- chore: adopt FitchHub standards v1.8 and Oxlint-Oxfmt v6.4 (#112) ([1044787](https://github.com/fitchmultz/pi-zai-mcp/commit/10447875230906e854dba72d1336691928240d73))
+
+### What's Changed
+
+- chore: adopt FitchHub standards v1.8 and Oxlint-Oxfmt v6.4 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/112
+- chore(deps-dev): bump typebox to 1.4.13 by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/113
+- chore: resolve standards audit follow-up findings by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/114
+- Clean up cancelled Z.AI calls and verify releases against one reviewed workflow revision by @fitchmultz in https://github.com/fitchmultz/pi-zai-mcp/pull/116
+
+**Full Changelog**: https://github.com/fitchmultz/pi-zai-mcp/compare/v0.2.41...v0.2.42
 
 ## 0.2.41 - 2026-12-28
 
