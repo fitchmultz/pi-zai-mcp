@@ -116,24 +116,33 @@ jobs:
               --slurpfile record "$GITHUB_WORKSPACE/candidate-source/.fitchhub/standards-record.json" \
               --slurpfile package "$GITHUB_WORKSPACE/candidate-source/package.json" '
               def version($path): $lock[0].packages[$path].version;
-              def checked($name; $path; $version; $via):
+              def checked($name; $path; $version; $severity; $via):
                 .vulnerabilities[$name] as $entry |
                 $entry.name == $name and $entry.nodes == [$path] and
-                version($path) == $version and
-                ($entry.via | map(if type == "string" then . else .url end) | sort) == ($via | sort);
-              def advisories: map("https://github.com/advisories/" + .);
+                version($path) == $version and $entry.severity == $severity and
+                ($entry.via | map(if type == "string" then . else {url, severity, range} end) | sort) == ($via | sort);
+              def advisory($id; $severity; $range):
+                {url: ("https://github.com/advisories/" + $id), severity: $severity, range: $range};
               any($record[0].waivers[];
                 .decisionRef == "V19-PZM-5" and .rule == "agent-baseline/8/required-gate-failure-propagation" and
                 .scope == ".github/workflows/release-consumer-audit.yml" and .expiresOn >= (now | strftime("%Y-%m-%d"))) and
               (.vulnerabilities | length) == 5 and
-              checked("pi-zai-mcp"; "node_modules/pi-zai-mcp"; $package[0].version; ["@z_ai/mcp-server"]) and
-              checked("@z_ai/mcp-server"; "node_modules/@z_ai/mcp-server"; "0.1.6"; ["@modelcontextprotocol/sdk", "zod"]) and
-              checked("@hono/node-server"; "node_modules/@hono/node-server"; "1.19.20"; ["GHSA-rmxm-3fg6-px4f"] | advisories) and
-              checked("zod"; "node_modules/@z_ai/mcp-server/node_modules/zod"; "3.25.76"; ["GHSA-mrhx-c7xc-m3w5"] | advisories) and
-              checked("@modelcontextprotocol/sdk"; "node_modules/@modelcontextprotocol/sdk"; "1.26.0"; [
-                "GHSA-22jm-h49p-29qw", "GHSA-46jr-4wx8-v453", "GHSA-rvq5-wwqv-78pq",
-                "GHSA-f897-62hf-6gxq", "GHSA-6prh-2h8m-c8cw", "GHSA-6qxp-vccf-f47h"
-              ] | advisories)
+              checked("pi-zai-mcp"; "node_modules/pi-zai-mcp"; $package[0].version; "high"; ["@z_ai/mcp-server"]) and
+              checked("@z_ai/mcp-server"; "node_modules/@z_ai/mcp-server"; "0.1.6"; "high"; ["@modelcontextprotocol/sdk", "zod"]) and
+              checked("@hono/node-server"; "node_modules/@hono/node-server"; "1.19.20"; "moderate"; [
+                advisory("GHSA-rmxm-3fg6-px4f"; "moderate"; ">=1.19.10 <2.1.3")
+              ]) and
+              checked("zod"; "node_modules/@z_ai/mcp-server/node_modules/zod"; "3.25.76"; "high"; [
+                advisory("GHSA-mrhx-c7xc-m3w5"; "high"; "<4.6.6")
+              ]) and
+              checked("@modelcontextprotocol/sdk"; "node_modules/@modelcontextprotocol/sdk"; "1.26.0"; "high"; [
+                advisory("GHSA-22jm-h49p-29qw"; "high"; ">=1.24.0 <1.32.0"),
+                advisory("GHSA-46jr-4wx8-v453"; "high"; ">=1.3.0 <1.32.0"),
+                advisory("GHSA-rvq5-wwqv-78pq"; "moderate"; ">=1.6.0 <1.32.0"),
+                advisory("GHSA-f897-62hf-6gxq"; "high"; ">=1.10.0 <1.30.1"),
+                advisory("GHSA-6prh-2h8m-c8cw"; "moderate"; "<1.32.0"),
+                advisory("GHSA-6qxp-vccf-f47h"; "high"; ">=1.12.0 <1.31.0")
+              ])
             ' "$evidence/audit.json" > /dev/null || {
               echo "Fresh consumer findings changed. Review the retained audit and update V19-PZM-5." >&2
               exit 1
